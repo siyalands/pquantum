@@ -1,0 +1,51 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+cache_path = "cache"
+libs = ["lib"]
+solc = "0.8.35"
+evm_version = "osaka"
+via_ir = true
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"
+cbor_metadata = false
+ffi = false
+isolate = true
+remappings = ["forge-std/=lib/forge-std/src/", "solady/=lib/solady/src/"]
+fs_permissions = [
+    { access = "read", path = "./test/fixtures" },
+    { access = "read", path = "./data" },
+    { access = "read", path = "./out" },
+    { access = "read", path = "../../sim/results" },
+]
+gas_limit = "18446744073709551615"
+snapshots = "snapshots"
+ignored_warnings_from = ["lib/"]
+
+[fuzz]
+runs = 1000
+seed = "0x5eed"
+
+[invariant]
+runs = 48
+depth = 150
+fail_on_revert = true
+
+[lint]
+ignore = ["test/**/*.sol", "lib/**/*.sol"]
+
+[fmt]
+line_length = 120
+tab_width = 4
+bracket_spacing = false
+int_types = "long"
+quote_style = "double"
+number_underscore = "preserve"
+sort_imports = true
+
+# Dependencies (vendored without git metadata, see lib/README.txt):
+#   forge-std  v1.17.0  https://github.com/foundry-rs/forge-std   f3dae6e6ee381f25eb6a246f7da9b85c91a68219
+#   solady     v0.1.27  https://github.com/Vectorized/solady      ca783f241435e5c4662b0175a1fae58f8cf7e3c5

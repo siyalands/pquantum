@@ -1,0 +1,118 @@
+SPEC issues, ambiguities and deviations found while implementing task B1 (contracts/core).
+Each entry: SPEC section - what the SPEC says or leaves open - what the code does - recommendation.
+Most important first. "Deviation" marks places where the code differs from the letter of the SPEC.
+
+ 1. [13.3, 8.2 step 13, 15 as amended] Hook work inside the mint.
+    The collection pushes the hook's share with all remaining gas as the last interaction of mint (SPEC).
+    The coordinator's note says the hook now opens the pool itself once the minted count reaches the gate.
+    If that happens inside the hook's receive(), (a) SPEC 15.2 "receive() MUST NOT make external calls" no
+    longer holds, (b) the threshold mint pays for the pool opening, and (c) a revert there is swallowed and
+    the ETH is deferred (hookDue) - the mint still succeeds, as required. The collection side is safe either
+    way: totalMinted, the token record (mintedAt) and the ledger are final before the call, the guard blocks
+    every state-changing re-entry, and views are open. Recommendation: open the pool from a separate public
+    hook function (or keep receive() call-free) and add a market-side test that a reverting / gas-hungry
+    receive() only defers.
+
+ 2. [8.2 "record", 17.1] Deviation: width of the stored mint record.
+    mintedAt and mintBlock are stored in 40 bits each and the level in 14 bits, packed with the two reveal
+    flags into the 96 spare bits of the ERC-721 owner slot (Solady extra data; survives transfer and burn).
+    The getters still return uint64 / uint16. This saves one fresh storage slot (about 22k gas) per mint.
+    40 bits of unix time last until the year 36812; 2^40 blocks are 418 000 years. Recommendation: accept.
+
+ 3. [19.1] The accepted vectors cannot all be minted in one deployment.
+    Four accepted vectors use (anvil account 0, serial 0) at levels 40, 44, 54 and 64. A (miner, serial)
+    pair can be minted once whatever the level, so "deploy with START_BITS = LAUNCH_BITS = 40 and mint the
+    vectors" only works with a fresh state per vector, which is what the tests do. Recommendation: say so
+    in 19.1 or give the vectors distinct serials.
+
+ 4. [20] Gas estimates are 3-8 % low. Measured (whole transactions, cold state, epoch 1, one auto-reveal,
+    a hook double that writes two counters and an event): see the table at the end of this file.
+
+ 5. [13.3] Deviation (stricter): a zero BLOCKHASH inside the 256-block window is treated like an unreadable
+    history entry (strict: HashUnavailable; auto-reveal: retry later) instead of being hashed into a seed.
+    Cannot happen on mainnet; protects against a chain or fork where BLOCKHASH misbehaves.
+    Recommendation: adopt in the SPEC.
+
+ 6. [11.3, 12, 17.1] Error for a token that does not exist (never minted, or burned) in claim, claimMany,
+    burn. The pseudocode gives NotOwnerOrApproved for claim and "ownerOf(id)" (the ERC-721 error) for burn.
+    The code reverts NoSuchToken in all three and NotOwnerOrApproved only for an existing token.
+    Standard ERC-721 getters (ownerOf, getApproved) keep the library's own TokenDoesNotExist error.
+    Recommendation: adopt.
+
+ 7. [17.1 / ERC-721 library] Solady's approve / transferFrom / safeTransferFrom are payable. ETH sent with
+    them stays in the collection for ever (there is no sweep, by design); it only increases the left side
+    of invariant 11.5. Recommendation: accept and mention it on the site, or switch to OpenZeppelin's
+    non-payable ERC-721 at the cost of about 20k gas per mint (separate owner slot and record slot).
+
+ 8. [2.2 step 5] Deviation (stricter): the constructor also reverts BadDeployment when renderer, token or
+    hook has no code and when Hook.TOKEN() != token. Recommendation: adopt.
+
+ 9. [7, sim/lock_reference.py] Order of the lock checks. The code runs section 5 (b), then all of section 6
+    (cheapest first: parity, n != p, Hasse, embedding degree, Miller-Rabin, n*G), then section 7. The Python
+    reference checks the range of k before the embedding and primality tests, so an input that is wrong in
+    both ways (bad n and k >= n) gets BadSolution there and BadOrder here. No vector distinguishes them.
+    Recommendation: state the order in section 8.2 step 8 (the code's order is the SPEC's section order).
+
+10. [12] burnRewardAt outside its domain. The formula is undefined when the token lies in a later epoch than
+    `minted` (negative r). The code returns 0 there; everything else is literal (same epoch -> BURN_BASE even
+    for ids that do not exist). It returns 0 without evaluating the epoch size once BURN_BASE >> (r - 1) is 0.
+
+11. [10] Extremes of the pure epoch functions. epochOf(id) for id > 2^256 - 8 is 253 (the mathematical value;
+    id + 7 does not fit). epochSize(k) for k >= 253 and createdBefore(k) for k >= 254 revert with the
+    arithmetic panic instead of returning a wrapped value. Unreachable.
+
+12. [6.3, 17.1] isPrime as a public view. The SPEC defines it only for odd n >= 5 (n - 3 would be 0 for
+    n = 3). The code answers 2 and 3 with true, every other n < 5 and every even n with false, and is the
+    SPEC algorithm for the rest. (The Python reference returns false for 2 and 3.) Mint never calls it with
+    n < 2^38.
+
+13. [9, 17.1] currentLevel() / levelAt(t) with t < lastMintTime (before MINT_START, or a past timestamp):
+    treated as zero elapsed time. requiredBits() can return 257 while the level is above the table (A24).
+
+14. [13.3, 17.1] revealStatus returns 0 ("too early") for ids never minted and while the target hash cannot
+    be read inside the history window; commitOf / mintedAt / mintBlock / levelOf return 0 for ids never minted.
+
+15. [11.3] claimMany performs the bookkeeping (cursor, event) for every id first and the ETH transfers
+    afterwards, in the order given. Amounts, events and reverts are as specified; only the interleaving of
+    events and transfers differs from a literal per-id loop. A repeated id is paid once.
+
+16. [2.1, 22 A12] The reentrancy guard is a transient-storage flag (EIP-1153) written in the contract, not
+    Solady's ReentrancyGuard: both declare `error Reentrancy()`, which cannot be inherited twice together
+    with ICollection. Needs the Cancun EVM or later (mainnet has it).
+
+17. [15.7] royaltyInfo comes from Solady's ERC2981 with the default royalty set once in the constructor (no
+    setter exists). For salePrice above 2^256 / 500 it reverts RoyaltyOverflow where the SPEC formula would
+    overflow as well.
+
+18. [4.3] primes.bin. The SPEC wants curves/generate.py and verify.py extended; this task may only write
+    inside contracts/core, so tools/gen_primes.py writes data/primes.bin from curves/table.json and checks
+    the SHA-256 of the SPEC. A test checks length, order, bit length, p = 3 mod 4, primality, the order bound
+    and PRIMES_CODEHASH. Solady's SSTORE2.write(primes.bin) deploys exactly `0x00 || primes.bin`.
+
+19. [20] The 80-bit gas figure is a probe. No 80-bit discrete log can be solved in a test run, so the mint is
+    measured with a test harness that runs the complete real check on the SPEC's 80-bit order-only vector
+    with a random full-length k and only skips enforcing k*G == P. The same probe at 54 bits costs 274k
+    against 263k for the real vector, whose k happens to be 48 bits long: the probe is the fairer figure.
+
+20. [not in the SPEC] Testnet variant, by owner request. src/testnet/TestnetCollection.sol is Collection
+    plus sweep() for one fixed SWEEPER address; its constructor reverts on chain id 1. No change to
+    Collection was needed for it (it uses the inherited guard modifier and its own transfer). Collection has
+    one `internal virtual` function, _checkLock, used only by the test harness. A sweep breaks invariant
+    11.5 on that deployment by design.
+
+Measured gas (forge 1.5.1, solc 0.8.35 via-IR, 200 runs, osaka; `forge test --mc GasTest`, isolate mode;
+snapshots/Collection.json) against SPEC section 20:
+
+    mint 54 bits, returning miner            262 771     SPEC 250-260k   (274 270 with a full-length k)
+    mint 54 bits, first mint of an address   309 480     SPEC 285-295k
+    mint 64 bits, returning miner            295 962     SPEC 280k
+    mint 64 bits, first mint of an address   330 162     SPEC 315k
+    mint 80 bits, returning miner (probe)    329 481     SPEC 300-310k
+    mint 80 bits, first mint (probe)         363 681     SPEC 335-345k
+    mint 128 bits (probe)                    434 476     SPEC 425k
+    mint 256 bits (probe)                    668 015     SPEC about 650k
+    first mint of an epoch (42 bits)         278 290     SPEC +25k
+    failing mint                           25.1-26.6k    SPEC 25-30k
+    claim                                  45.9-63.0k    SPEC 45-60k
+    burn                                   79.1-113.3k   SPEC 90-110k
+    reveal                                 39.1-46.2k    SPEC 45-50k
