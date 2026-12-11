@@ -1,6 +1,11 @@
 // PQuantum "Terminal" reference renderer.
 //
 //   PQTerminal.render(token, opts) -> SVG string         PQTerminal.traits(seedHex) -> { tier, readout, ... }
+//   PQTerminal.metadata(token) -> JSON string            PQTerminal.tokenURI(token) / contractURI() -> data: URI
+//
+// This file is the reference for contracts/core/src/Renderer.sol: the contract's tokenURI and contractURI are
+// byte-identical to tokenURI(token) and contractURI() here (the on-chain design always draws the level).
+// Numeric token fields may be numbers, decimal strings or BigInt; arithmetic on them is exact (uint64 / uint256).
 //
 //   token = { tokenId, seed (0x + 64 hex), revealed, fallbackSeed, level, epoch, mintedAt, mintBlock }
 //           exactly the fields of IRenderer.TokenData (SPEC section 16). Nothing else is drawn.
@@ -75,15 +80,16 @@
   // ---------------------------------------------------------------- small formatters
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
 
-  // unix seconds -> "YYYY-MM-DD HH:MM UTC" (civil-from-days, integer only)
+  // unix seconds -> "YYYY-MM-DD HH:MM UTC" (civil-from-days, integer only; BigInt so that every uint64 is exact)
   function utc(ts) {
-    var days = Math.floor(ts / 86400), rem = ts - days * 86400;
-    var z = days + 719468, era = Math.floor(z / 146097), doe = z - era * 146097;
-    var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
-    var doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
-    var mp = Math.floor((5 * doy + 2) / 153), d = doy - Math.floor((153 * mp + 2) / 5) + 1;
-    var m = mp < 10 ? mp + 3 : mp - 9, y = yoe + era * 400 + (m <= 2 ? 1 : 0);
-    return y + "-" + pad2(m) + "-" + pad2(d) + " " + pad2(Math.floor(rem / 3600)) + ":" + pad2(Math.floor(rem % 3600 / 60)) + " UTC";
+    ts = BigInt(ts);
+    var days = ts / 86400n, rem = ts - days * 86400n;
+    var z = days + 719468n, era = z / 146097n, doe = z - era * 146097n;
+    var yoe = (doe - doe / 1460n + doe / 36524n - doe / 146096n) / 365n;
+    var doy = doe - (365n * yoe + yoe / 4n - yoe / 100n);
+    var mp = (5n * doy + 2n) / 153n, d = doy - (153n * mp + 2n) / 5n + 1n;
+    var m = mp < 10n ? mp + 3n : mp - 9n, y = yoe + era * 400n + (m <= 2n ? 1n : 0n);
+    return y + "-" + pad2(m) + "-" + pad2(d) + " " + pad2(rem / 3600n) + ":" + pad2(rem % 3600n / 60n) + " UTC";
   }
 
   // field prime of the level: whole if it has at most 16 hex digits, else first 7 .. last 7
@@ -222,9 +228,10 @@
       lines.push(["lock", token.level + " bit, prime order"]);
     }
     lines.push(["solve", "k*G = P", "ok"]);
-    if (!revealed) lines.push(["seed", "waits for block " + (token.mintBlock + 1)]);
+    var target = BigInt(token.mintBlock) + 1n;                       // the reveal target (SPEC 13.1)
+    if (!revealed) lines.push(["seed", "waits for block " + target]);
     else if (token.fallbackSeed) lines.push(["seed", "fallback, commit only"]);
-    else lines.push(["seed", "blockhash " + (token.mintBlock + 1)]);
+    else lines.push(["seed", "blockhash " + target]);
 
     var body = T(0, 2, prompt, cPrompt, "") + T(2, 2, "pq break " + id, "", "");
     for (i = 0; i < lines.length; i++) {
@@ -275,6 +282,48 @@
     return o + "</svg>";
   }
 
-  var api = { render: render, traits: traits, traitIndex: traitIndex, traitIndexRaw: traitIndexRaw, seedBytes: seedBytes, utc: utc };
+  // ---------------------------------------------------------------- metadata (ERC-721 JSON, as the contract builds it)
+  // The serialisation is fixed here, key for key and byte for byte: no spaces, this key order, this attribute
+  // order. A sealed token lists no trait slots (it has none yet). Numbers are plain decimals.
+  var NAME = "PQuantum";
+  var DESCRIPTION = "Each PQuantum token is minted by breaking a lock, an elliptic-curve discrete logarithm of the " +
+    "stated size. Its image is that break as a terminal screen, with the token seed as a hex dump and as a readout " +
+    "drawn from the same 32 bytes. Built entirely on-chain.";
+  var SLOTS = [["Tier", "tier"], ["Readout", "readout"], ["Chrome", "chrome"], ["Effect", "effect"],
+    ["Polarity", "polarity"], ["Cursor", "cursor"], ["Prompt", "prompt"]];
+  var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+  function base64(str) { // ASCII in, standard alphabet with padding out
+    var o = "", i, a, b, c, n = str.length;
+    for (i = 0; i < n; i += 3) {
+      a = str.charCodeAt(i); b = i + 1 < n ? str.charCodeAt(i + 1) : 0; c = i + 2 < n ? str.charCodeAt(i + 2) : 0;
+      o += B64.charAt(a >> 2) + B64.charAt(((a & 3) << 4) | (b >> 4)) +
+        (i + 1 < n ? B64.charAt(((b & 15) << 2) | (c >> 6)) : "=") + (i + 2 < n ? B64.charAt(c & 63) : "=");
+    }
+    return o;
+  }
+  function attrText(key, value) { return '{"trait_type":"' + key + '","value":"' + value + '"}'; }
+  function attrNumber(key, display, value) {
+    return '{"trait_type":"' + key + '","display_type":"' + display + '","value":' + String(value) + "}";
+  }
+  function metadata(token) {
+    var revealed = !!token.revealed, a = [], i, t;
+    if (revealed) {
+      t = traitIndex(seedBytes(token.seed));
+      for (i = 0; i < SLOTS.length; i++) a.push(attrText(SLOTS[i][0], TR[SLOTS[i][1]].values[t[SLOTS[i][1]]].name));
+    }
+    a.push(attrText("Seed", !revealed ? "Sealed" : token.fallbackSeed ? "Fallback" : "Blockhash"));
+    a.push(attrNumber("Level", "number", token.level));
+    a.push(attrNumber("Epoch", "number", token.epoch));
+    a.push(attrNumber("Minted", "date", token.mintedAt));
+    return '{"name":"' + NAME + " #" + String(token.tokenId) + '","description":"' + DESCRIPTION +
+      '","image":"data:image/svg+xml;base64,' + base64(render(token)) + '","attributes":[' + a.join(",") + "]}";
+  }
+  function tokenURI(token) { return "data:application/json;base64," + base64(metadata(token)); }
+  function contractMetadata() { return '{"name":"' + NAME + '","description":"' + DESCRIPTION + '"}'; }
+  function contractURI() { return "data:application/json;base64," + base64(contractMetadata()); }
+
+  var api = { render: render, traits: traits, traitIndex: traitIndex, traitIndexRaw: traitIndexRaw, seedBytes: seedBytes, utc: utc,
+    metadata: metadata, tokenURI: tokenURI, contractMetadata: contractMetadata, contractURI: contractURI, base64: base64 };
   if (typeof module !== "undefined") module.exports = api; else root.PQTerminal = api;
 })(typeof window !== "undefined" ? window : this);

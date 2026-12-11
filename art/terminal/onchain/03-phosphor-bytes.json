@@ -1,0 +1,63 @@
+{
+ "vector": 12,
+ "token": {
+  "tokenId": "804",
+  "seed": "0x3ed68855c5992e2bd5392394d9bffd23653fe4656724cd04c824e9f457fc3bf8",
+  "revealed": true,
+  "fallbackSeed": false,
+  "level": 86,
+  "epoch": 6,
+  "mintedAt": "1813687086",
+  "mintBlock": "27497086"
+ },
+ "name": "PQuantum #804",
+ "attributes": [
+  {
+   "trait_type": "Tier",
+   "value": "Phosphor"
+  },
+  {
+   "trait_type": "Readout",
+   "value": "Bytes"
+  },
+  {
+   "trait_type": "Chrome",
+   "value": "Bare"
+  },
+  {
+   "trait_type": "Effect",
+   "value": "Scanlines"
+  },
+  {
+   "trait_type": "Polarity",
+   "value": "Normal"
+  },
+  {
+   "trait_type": "Cursor",
+   "value": "Block"
+  },
+  {
+   "trait_type": "Prompt",
+   "value": "$"
+  },
+  {
+   "trait_type": "Seed",
+   "value": "Blockhash"
+  },
+  {
+   "trait_type": "Level",
+   "display_type": "number",
+   "value": 86
+  },
+  {
+   "trait_type": "Epoch",
+   "display_type": "number",
+   "value": 6
+  },
+  {
+   "trait_type": "Minted",
+   "display_type": "date",
+   "value": 1813687086
+  }
+ ]
+}

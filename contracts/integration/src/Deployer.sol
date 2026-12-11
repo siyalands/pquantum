@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {ICollectionLike, IHookLike, IPoolManagerLike, ITokenLike} from "./Interfaces.sol";
+import {ICollectionLike, IHookLike, IPoolManagerLike, IRendererLike, ITokenLike, TokenData} from "./Interfaces.sol";
 import {CommonBase} from "forge-std/Base.sol";
 
 /// @title Deployer
@@ -52,12 +52,16 @@ abstract contract Deployer is CommonBase {
     // Artifacts, relative to this project's root.
     string internal constant ART_COLLECTION = "../core/out/Collection.sol/Collection.json";
     string internal constant ART_TESTNET_COLLECTION = "../core/out/TestnetCollection.sol/TestnetCollection.json";
+    string internal constant ART_RENDERER = "../core/out/Renderer.sol/Renderer.json";
     string internal constant ART_PLACEHOLDER_RENDERER = "../core/out/PlaceholderRenderer.sol/PlaceholderRenderer.json";
     string internal constant ART_TOKEN = "../market/out/Token.sol/Token.json";
     string internal constant ART_HOOK = "../market/out/Hook.sol/Hook.json";
     string internal constant ART_TESTNET_HOOK = "../market/out/TestnetHook.sol/TestnetHook.json";
     string internal constant ART_POOL_MANAGER = "../market/out/PoolManager.sol/PoolManager.json";
     string internal constant PRIMES_BIN = "../core/data/primes.bin";
+    /// @dev Reference outputs of the renderer, computed by the JS reference (art/terminal/generator.js) and
+    ///      committed in contracts/core; the entries listed under `samples` are checked on the deployed renderer.
+    string internal constant RENDERER_VECTORS = "../core/test/fixtures/renderer.json";
 
     // ------------------------------------------------------------------------------------------ types
 
@@ -74,11 +78,12 @@ abstract contract Deployer is CommonBase {
         uint64 mintStart;
         /// an already deployed Primes contract to reuse, or zero to deploy one (transaction 1)
         address primes;
-        /// an already deployed renderer to use, or zero to deploy one (transaction 2)
+        /// an already deployed renderer to use, or zero to deploy one (transaction 2): the real `Renderer` of
+        /// contracts/core, with the Primes address as its constructor argument
         address renderer;
-        /// creation code of the renderer to deploy when `renderer` is zero; empty selects the testnet
-        /// placeholder from contracts/core (which refuses chain id 1)
-        bytes rendererInitCode;
+        /// TESTNETS ONLY, and only when asked for explicitly: use `PlaceholderRenderer` (which refuses chain id 1)
+        /// instead of the real renderer, either deployed here or already at `renderer`
+        bool placeholderRenderer;
         /// LOCAL CHAINS ONLY (anvil, chain id 31337, and the local test layers): the PoolManager and WETH are
         /// stand-ins and the EIP-2935 history contract may be missing, so checklist point 4 is not applied.
         /// The deploy script sets this on chain id 31337 and nowhere else.
@@ -116,7 +121,11 @@ abstract contract Deployer is CommonBase {
         bytes32 hookCreationCodeHash;
         bytes32 tokenCreationCodeHash;
         bytes32 collectionCreationCodeHash;
+        /// zero when an already deployed renderer was used
         bytes32 rendererCreationCodeHash;
+        bool rendererIsPlaceholder;
+        /// how many reference outputs the renderer reproduced (0 for the placeholder)
+        uint256 rendererVectorsChecked;
     }
 
     error DeployFailed(string what);
@@ -144,10 +153,68 @@ abstract contract Deployer is CommonBase {
         return abi.encodePacked(hex"611b2180600a5f395ff3", hex"00", table);
     }
 
-    function _rendererInitCode(Config memory cfg) internal view returns (bytes memory) {
-        if (cfg.rendererInitCode.length != 0) return cfg.rendererInitCode;
-        require(cfg.testnet, "a renderer address or init code is required for the ownerless contracts");
-        return vm.getCode(ART_PLACEHOLDER_RENDERER);
+    /// @dev The real renderer takes the Primes address; the placeholder takes nothing.
+    function _rendererInitCode(Config memory cfg, address primes) internal view returns (bytes memory) {
+        if (cfg.placeholderRenderer) return vm.getCode(ART_PLACEHOLDER_RENDERER);
+        return abi.encodePacked(vm.getCode(ART_RENDERER), abi.encode(primes));
+    }
+
+    function _isPlaceholderRenderer(address renderer) internal view returns (bool) {
+        (bool ok, bytes memory ret) = renderer.staticcall(abi.encodeWithSignature("IS_PLACEHOLDER()"));
+        return ok && ret.length == 32 && abi.decode(ret, (bool));
+    }
+
+    /// @notice SPEC 27.3 step 2 and 27.5 point 1 for the renderer. The placeholder is accepted only on a testnet
+    ///         and only with the explicit flag. Anything else must be the real renderer: runtime code equal to
+    ///         the artifact of contracts/core, reading its primes from a genuine prime table, and reproducing
+    ///         the JS reference byte for byte on the sample vectors (sealed and revealed, every tier) and for
+    ///         `contractURI`. Returns the number of vectors compared.
+    function _checkRenderer(Config memory cfg, address renderer)
+        internal
+        view
+        returns (bool placeholder, uint256 checked)
+    {
+        _require(renderer.code.length != 0, "renderer: no code");
+        if (_isPlaceholderRenderer(renderer)) {
+            _require(cfg.testnet && block.chainid != CHAIN_MAINNET, "renderer: the placeholder is for testnets only");
+            _require(cfg.placeholderRenderer, "renderer: this is the testnet placeholder; ask for it explicitly");
+            return (true, 0);
+        }
+        _require(!cfg.placeholderRenderer, "renderer: the placeholder was asked for, this is not it");
+        _require(_runtimeMatchesArtifact(renderer, ART_RENDERER), "renderer: runtime code is not the artifact");
+        _require(IRendererLike(renderer).PRIMES().codehash == PRIMES_CODEHASH, "renderer: PRIMES code hash");
+
+        string memory json = vm.readFile(RENDERER_VECTORS);
+        _require(
+            keccak256(bytes(IRendererLike(renderer).contractURI()))
+                == keccak256(bytes(vm.parseJsonString(json, ".contractURI"))),
+            "renderer: contractURI differs from the JS reference"
+        );
+        uint256[] memory samples = vm.parseJsonUintArray(json, ".samples");
+        bool sealedSeen;
+        bool revealedSeen;
+        for (uint256 i = 0; i < samples.length; ++i) {
+            string memory at = string.concat("[", vm.toString(samples[i]), "]");
+            TokenData memory t = TokenData({
+                tokenId: vm.parseJsonUint(json, string.concat(".tokenId", at)),
+                seed: vm.parseJsonBytes32(json, string.concat(".seed", at)),
+                revealed: vm.parseJsonBool(json, string.concat(".revealed", at)),
+                fallbackSeed: vm.parseJsonBool(json, string.concat(".fallbackSeed", at)),
+                level: uint16(vm.parseJsonUint(json, string.concat(".level", at))),
+                epoch: uint16(vm.parseJsonUint(json, string.concat(".epoch", at))),
+                mintedAt: uint64(vm.parseJsonUint(json, string.concat(".mintedAt", at))),
+                mintBlock: uint64(vm.parseJsonUint(json, string.concat(".mintBlock", at)))
+            });
+            _require(
+                sha256(bytes(IRendererLike(renderer).tokenURI(t)))
+                    == vm.parseJsonBytes32(json, string.concat(".uriHash", at)),
+                "renderer: tokenURI differs from the JS reference"
+            );
+            if (t.revealed) revealedSeen = true;
+            else sealedSeen = true;
+        }
+        _require(sealedSeen && revealedSeen, "renderer: the samples must hold a sealed and a revealed token");
+        return (false, samples.length);
     }
 
     function _hookInitCode(Config memory cfg, address tokenPred, address collectionPred)
@@ -244,11 +311,12 @@ abstract contract Deployer is CommonBase {
         }
         if (cfg.primes != address(0)) _require(cfg.primes.codehash == PRIMES_CODEHASH, "config: PRIMES code hash");
         if (cfg.renderer != address(0)) _require(cfg.renderer.code.length != 0, "config: RENDERER has no code");
+        if (cfg.placeholderRenderer) _require(cfg.testnet, "config: the placeholder renderer is for testnets only");
     }
 
     /// @notice SPEC 27.2 / 27.3 step 3. `nonce` is the deployer's next nonce. Transactions, in order:
-    ///         Primes (unless reused), Renderer (unless reused), Hook (a call to the CREATE2 deployer), Token,
-    ///         Collection. The two predictions depend only on the deployer and the nonces, so the hook's init
+    ///         Primes (unless reused), Renderer (unless reused; one contract, real or placeholder), Hook (a call
+    ///         to the CREATE2 deployer), Token, Collection. The two predictions depend only on the deployer and the nonces, so the hook's init
     ///         code, which contains them, can be built and its salt mined before anything is sent.
     function _plan(Config memory cfg, address deployer, uint256 nonce) internal view returns (Plan memory p) {
         p.deployer = deployer;
@@ -299,16 +367,18 @@ abstract contract Deployer is CommonBase {
         _require(d.primes.codehash == PRIMES_CODEHASH, "step 1: Primes code hash");
         _require(d.primes.code.length == PRIMES_CODE_LENGTH, "step 1: Primes code length");
 
-        // 2. Renderer
+        // 2. Renderer: the real one unless the placeholder was asked for; its output is compared with the JS
+        //    reference before anything that depends on it is sent
         if (cfg.renderer == address(0)) {
-            bytes memory rendererInit = _rendererInitCode(cfg);
-            d.rendererCreationCodeHash = keccak256(rendererInit);
+            bytes memory rendererInit = _rendererInitCode(cfg, d.primes);
+            d.rendererCreationCodeHash =
+                keccak256(vm.getCode(cfg.placeholderRenderer ? ART_PLACEHOLDER_RENDERER : ART_RENDERER));
             d.renderer = _create(rendererInit, "Renderer");
             _require(d.renderer == p.renderer, "step 2: Renderer address");
         } else {
             d.renderer = cfg.renderer;
         }
-        _require(d.renderer.code.length != 0, "step 2: Renderer has no code");
+        (d.rendererIsPlaceholder, d.rendererVectorsChecked) = _checkRenderer(cfg, d.renderer);
 
         // 3. (off-chain, already in the plan) 4. Hook through the CREATE2 deployer
         _require(vm.getNonce(p.deployer) == p.hookNonce, "step 4: deployer nonce differs from the plan");
@@ -409,7 +479,9 @@ abstract contract Deployer is CommonBase {
             _runtimeMatchesArtifact(d.collection, _collectionArtifact(cfg)),
             "1: Collection runtime code is not the artifact"
         );
-        _require(d.renderer.code.length != 0, "1: Renderer has no code");
+        (bool placeholder, uint256 vectors) = _checkRenderer(cfg, d.renderer);
+        _require(placeholder == d.rendererIsPlaceholder && vectors == d.rendererVectorsChecked, "1: Renderer");
+        if (!cfg.testnet) _require(!placeholder && vectors != 0, "1: the ownerless contracts need the real renderer");
 
         // 2. Admin surface: none in the ownerless contracts; exactly the sweep in the testnet variants
         bytes4 sweepSel = bytes4(keccak256("sweep()"));

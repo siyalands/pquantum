@@ -1,8 +1,13 @@
 PQUANTUM / TERMINAL — art notes
 ================================
 
-Status: design proposal with a working JS reference (generator.js). No Solidity yet. Nothing here is
-committed, and docs/SPEC.md has not been changed (it still names "Stipple" in section 16).
+Status: approved by the owner as rendered here (level shown). generator.js is the reference renderer; the
+contract is contracts/core/src/Renderer.sol and its tokenURI equals PQTerminal.tokenURI(token) byte for
+byte (docs/SPEC.md section 16; 739 vectors in contracts/core/test/fixtures/renderer.json). generator.js
+also defines the metadata JSON (metadata, tokenURI, contractURI). Any change to the art starts here and
+needs new vectors: node contracts/core/tools/gen_renderer_vectors.js.
+onchain/ holds SVGs decoded from the contract's own tokenURI and their PNGs
+(node contracts/core/tools/extract_renderer_samples.js).
 
 
 1. CONCEPT
@@ -115,7 +120,8 @@ seed would begin "ff..", visible as a solid run in the readout). Bytes 0..7 are 
 a token's traits can be recomputed by hand from its own image.
 
 
-4. ON-CHAIN COST (estimates, not measured)
+4. ON-CHAIN COST (the estimates made before the port; measured: runtime code 10,002 bytes, tokenURI
+   0.53 M gas sealed and 0.6-1.6 M revealed, SPEC 16.6 and 20.4)
 
 SVG size from the JS reference, 4,000 random seeds: Bytes 3.5-4.1 KB, Strip 3.9-4.9 KB, Nibbles 5.1-5.7 KB,
 Bits 4.9-6.1 KB. As a base64 data URI inside base64 JSON that is roughly 10-15 KB returned by tokenURI.

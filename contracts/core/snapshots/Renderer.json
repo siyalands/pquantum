@@ -1,0 +1,20 @@
+{
+  "contractURI": "33380",
+  "runtime code size": "10002",
+  "tokenURI Amber, lightest vector": "733071",
+  "tokenURI Amber, worst vector": "1221314",
+  "tokenURI Cobalt, lightest vector": "735544",
+  "tokenURI Cobalt, worst vector": "1145089",
+  "tokenURI Paper, lightest vector": "636759",
+  "tokenURI Paper, worst vector": "1525187",
+  "tokenURI Phosphor, lightest vector": "729580",
+  "tokenURI Phosphor, worst vector": "1183047",
+  "tokenURI Slate, lightest vector": "615201",
+  "tokenURI Slate, worst vector": "1554223",
+  "tokenURI Spectrum, lightest vector": "659692",
+  "tokenURI Spectrum, worst vector": "1636296",
+  "tokenURI revealed sample (Slate, Bits)": "1066335",
+  "tokenURI sealed sample": "532136",
+  "tokenURI sealed, worst vector": "604089",
+  "tokenURI worst case": "1636296"
+}

@@ -11,7 +11,7 @@ import {
     PoolKey,
     SwapParams
 } from "../../src/Interfaces.sol";
-import {Marketplace, MockHistory, MockRenderer, Router} from "./Helpers.sol";
+import {Marketplace, MockHistory, Router} from "./Helpers.sol";
 import {Test, Vm} from "forge-std/Test.sol";
 
 /// @notice Deploys the REAL contracts together (creation code from the artifacts of contracts/core and
@@ -25,7 +25,7 @@ import {Test, Vm} from "forge-std/Test.sol";
 abstract contract Fixture is Test, Deployer {
     /// @dev address(uint160(uint256(keccak256("pquantum.integration.deployer")))): nobody holds its key.
     address internal constant D = 0xCDDbe2D1D9F589bc1dD2E1587d3f58854B54903f;
-    /// @dev CREATE(D, 4): Primes, Renderer, the CREATE2 call for the hook and the Token come first.
+    /// @dev CREATE(D, 4): Primes, Renderer (one contract), the CREATE2 call for the hook and the Token come first.
     address internal constant EXPECTED_COLLECTION = 0x98300837F72392b4A16B5a7DB1996eec05021545;
 
     uint256 internal constant GATE = 1016;
@@ -123,8 +123,7 @@ abstract contract Fixture is Test, Deployer {
         cfg.startBits = 40;
         cfg.launchBits = 40;
         cfg.mintStart = uint64(block.timestamp + 3600);
-        // The ownerless contracts need a renderer that can exist on chain id 1: a test double here.
-        if (!testnet) cfg.rendererInitCode = type(MockRenderer).creationCode;
+        // cfg.renderer and cfg.placeholderRenderer stay unset: every layer deploys the real renderer
 
         Plan memory p = _plan(cfg, D, vm.getNonce(D));
         vm.startPrank(D);

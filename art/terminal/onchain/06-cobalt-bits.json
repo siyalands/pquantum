@@ -1,0 +1,63 @@
+{
+ "vector": 34,
+ "token": {
+  "tokenId": "3242",
+  "seed": "0x8ab9eb2c17240823a096542007c87aae6e07592668f8e524c32153223893193e",
+  "revealed": true,
+  "fallbackSeed": false,
+  "level": 90,
+  "epoch": 5,
+  "mintedAt": "1825329575",
+  "mintBlock": "26211339"
+ },
+ "name": "PQuantum #3242",
+ "attributes": [
+  {
+   "trait_type": "Tier",
+   "value": "Cobalt"
+  },
+  {
+   "trait_type": "Readout",
+   "value": "Bits"
+  },
+  {
+   "trait_type": "Chrome",
+   "value": "Double"
+  },
+  {
+   "trait_type": "Effect",
+   "value": "None"
+  },
+  {
+   "trait_type": "Polarity",
+   "value": "Normal"
+  },
+  {
+   "trait_type": "Cursor",
+   "value": "Hollow"
+  },
+  {
+   "trait_type": "Prompt",
+   "value": ">"
+  },
+  {
+   "trait_type": "Seed",
+   "value": "Blockhash"
+  },
+  {
+   "trait_type": "Level",
+   "display_type": "number",
+   "value": 90
+  },
+  {
+   "trait_type": "Epoch",
+   "display_type": "number",
+   "value": 5
+  },
+  {
+   "trait_type": "Minted",
+   "display_type": "date",
+   "value": 1825329575
+  }
+ ]
+}

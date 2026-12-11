@@ -1,0 +1,35 @@
+{
+ "vector": 0,
+ "token": {
+  "tokenId": "7731",
+  "seed": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "revealed": false,
+  "fallbackSeed": false,
+  "level": 54,
+  "epoch": 9,
+  "mintedAt": "1800442791",
+  "mintBlock": "25218655"
+ },
+ "name": "PQuantum #7731",
+ "attributes": [
+  {
+   "trait_type": "Seed",
+   "value": "Sealed"
+  },
+  {
+   "trait_type": "Level",
+   "display_type": "number",
+   "value": 54
+  },
+  {
+   "trait_type": "Epoch",
+   "display_type": "number",
+   "value": 9
+  },
+  {
+   "trait_type": "Minted",
+   "display_type": "date",
+   "value": 1800442791
+  }
+ ]
+}

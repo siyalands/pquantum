@@ -2,17 +2,19 @@
 pragma solidity ^0.8.24;
 
 import {Deployer} from "../src/Deployer.sol";
-import {DryRunRenderer} from "../src/DryRunRenderer.sol";
-import {ICollectionLike, IHookLike} from "../src/Interfaces.sol";
+import {ICollectionLike, IHookLike, IRendererLike} from "../src/Interfaces.sol";
 import {LocalWETH} from "../src/local/LocalWETH.sol";
 import {Script, console2} from "forge-std/Script.sol";
 
 /// @title Deploy
 /// @notice SPEC section 27 for a local anvil (chain id 31337), Sepolia (11155111) and Ethereum mainnet (1).
 ///         Chain id 1 gets the OWNERLESS contracts (`Collection`, `Hook`); every other chain gets the testnet
-///         variants (`TestnetCollection`, `TestnetHook`, sweepable) and, unless `RENDERER` is given, the
-///         placeholder renderer. Everything is read from environment variables; nothing is read from a file
-///         and the key is never printed.
+///         variants (`TestnetCollection`, `TestnetHook`, sweepable). Every chain gets the REAL renderer
+///         (`Renderer` of contracts/core, deployed as transaction 2 unless `RENDERER` names one already
+///         deployed); its output is compared with the JS reference before the hook is sent. The testnet
+///         placeholder is used only with `PLACEHOLDER_RENDERER=true`, and never on chain id 1.
+///         Everything is read from environment variables; nothing is read from a file and the key is never
+///         printed.
 ///
 ///         Environment
 ///           DEPLOYER_PRIVATE_KEY  key of the deployer; required unless DRY_RUN=true
@@ -26,7 +28,11 @@ import {Script, console2} from "forge-std/Script.sol";
 ///           MINT_START_DELAY      seconds, default 3600; used only when MINT_START is not set
 ///           START_BITS            default 54 (SPEC 3.1)
 ///           LAUNCH_BITS           default 86 (SPEC 3.1)
-///           RENDERER              address of a deployed renderer. Required on chain id 1 unless DRY_RUN=true
+///           RENDERER              address of an already deployed renderer to reuse (optional). It must be the
+///                                 real renderer (code equal to the artifact, same output as the JS reference),
+///                                 or, with PLACEHOLDER_RENDERER=true on a testnet, the placeholder
+///           PLACEHOLDER_RENDERER  true: testnets only, use `PlaceholderRenderer` instead of the art. Default
+///                                 false
 ///           PRIMES                address of an already deployed Primes contract to reuse (optional)
 ///           POOL_MANAGER, WETH    chain id 31337 only, optional: without them a PoolManager (v4-core v4.0.0,
 ///                                 the artifact of contracts/market) and a local WETH are deployed first
@@ -58,14 +64,12 @@ contract Deploy is Script, Deployer {
         cfg.mintStart = uint64(vm.envOr("MINT_START", block.timestamp + vm.envOr("MINT_START_DELAY", uint256(3600))));
         cfg.primes = vm.envOr("PRIMES", address(0));
         cfg.renderer = vm.envOr("RENDERER", address(0));
+        cfg.placeholderRenderer = vm.envOr("PLACEHOLDER_RENDERER", false);
+        require(!cfg.placeholderRenderer || cfg.testnet, "chain id 1: the placeholder renderer is for testnets only");
 
         if (chain == CHAIN_MAINNET) {
             cfg.poolManager = MAINNET_POOL_MANAGER;
             cfg.weth = MAINNET_WETH;
-            if (cfg.renderer == address(0)) {
-                require(dryRun, "chain id 1: RENDERER (the final renderer) is required");
-                cfg.rendererInitCode = type(DryRunRenderer).creationCode;
-            }
             if (!dryRun) {
                 require(
                     keccak256(bytes(vm.envOr("CONFIRM_MAINNET", string("")))) == keccak256("PQuantum mainnet"),
@@ -98,6 +102,9 @@ contract Deploy is Script, Deployer {
         console2.log("chain id          ", chain);
         console2.log("mode              ", dryRun ? "DRY RUN (nothing is sent)" : "broadcast");
         console2.log("contracts         ", cfg.testnet ? "testnet variants (sweepable)" : "OWNERLESS (mainnet)");
+        console2.log(
+            "renderer          ", cfg.placeholderRenderer ? "PLACEHOLDER (testnet only)" : "Renderer (the art)"
+        );
         console2.log("deployer          ", deployer);
         console2.log("first nonce       ", p.firstNonce);
         console2.log("predicted hook    ", p.hook);
@@ -115,6 +122,9 @@ contract Deploy is Script, Deployer {
         console2.log("checklist 27.5     passed");
         console2.log("Primes            ", d.primes);
         console2.log("Renderer          ", d.renderer);
+        console2.log("  kind            ", d.rendererIsPlaceholder ? "PlaceholderRenderer" : "Renderer");
+        console2.log("  code size       ", d.renderer.code.length);
+        console2.log("  vectors checked ", d.rendererVectorsChecked);
         console2.log("Hook              ", d.hook);
         console2.log("Token             ", d.token);
         console2.log("Collection        ", d.collection);
@@ -174,6 +184,17 @@ contract Deploy is Script, Deployer {
         vm.serializeUint(c, "royaltyBps", 500);
         string memory constants = vm.serializeUint(c, "hookFlags", uint256(hook.HOOK_FLAGS()));
 
+        string memory n = "renderer";
+        vm.serializeString(n, "contract", d.rendererIsPlaceholder ? "PlaceholderRenderer" : "Renderer");
+        vm.serializeBool(n, "placeholder", d.rendererIsPlaceholder);
+        vm.serializeAddress(n, "address", d.renderer);
+        vm.serializeAddress(n, "primes", d.rendererIsPlaceholder ? address(0) : IRendererLike(d.renderer).PRIMES());
+        vm.serializeBool(n, "deployedByThisRun", d.rendererCreationCodeHash != bytes32(0));
+        vm.serializeUint(n, "codeSize", d.renderer.code.length);
+        vm.serializeBytes32(n, "runtimeCodeHash", d.renderer.codehash);
+        vm.serializeBytes32(n, "creationCodeHash", d.rendererCreationCodeHash);
+        string memory rendererInfo = vm.serializeUint(n, "referenceVectorsChecked", d.rendererVectorsChecked);
+
         string memory h = "hashes";
         vm.serializeBytes32(h, "hookSalt", d.hookSalt);
         vm.serializeBytes32(h, "hookInitCodeHash", d.hookInitCodeHash);
@@ -194,6 +215,7 @@ contract Deploy is Script, Deployer {
         vm.serializeString(r, "abi", "../abi/<Contract>.json");
         vm.serializeString(r, "addresses", addresses);
         vm.serializeString(r, "pool", pool);
+        vm.serializeString(r, "renderer", rendererInfo);
         vm.serializeString(r, "constants", constants);
         string memory out = vm.serializeString(r, "hashes", hashes);
         vm.writeJson(out, path);

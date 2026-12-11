@@ -8,6 +8,7 @@ HERE = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = {
     "Collection": "../core/out/Collection.sol/Collection.json",
     "TestnetCollection": "../core/out/TestnetCollection.sol/TestnetCollection.json",
+    "Renderer": "../core/out/Renderer.sol/Renderer.json",
     "PlaceholderRenderer": "../core/out/PlaceholderRenderer.sol/PlaceholderRenderer.json",
     "IRenderer": "../core/out/IRenderer.sol/IRenderer.json",
     "Token": "../market/out/Token.sol/Token.json",

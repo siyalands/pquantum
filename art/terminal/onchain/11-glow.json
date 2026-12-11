@@ -1,0 +1,63 @@
+{
+ "vector": 10,
+ "token": {
+  "tokenId": "220",
+  "seed": "0x8304c906653a2749e411613c0ebd5d95798b81e4e27d0c20b17572fd2e8aba6f",
+  "revealed": true,
+  "fallbackSeed": false,
+  "level": 82,
+  "epoch": 4,
+  "mintedAt": "1838483923",
+  "mintBlock": "26428538"
+ },
+ "name": "PQuantum #220",
+ "attributes": [
+  {
+   "trait_type": "Tier",
+   "value": "Phosphor"
+  },
+  {
+   "trait_type": "Readout",
+   "value": "Bits"
+  },
+  {
+   "trait_type": "Chrome",
+   "value": "Bar"
+  },
+  {
+   "trait_type": "Effect",
+   "value": "Glow"
+  },
+  {
+   "trait_type": "Polarity",
+   "value": "Normal"
+  },
+  {
+   "trait_type": "Cursor",
+   "value": "Hollow"
+  },
+  {
+   "trait_type": "Prompt",
+   "value": "%"
+  },
+  {
+   "trait_type": "Seed",
+   "value": "Blockhash"
+  },
+  {
+   "trait_type": "Level",
+   "display_type": "number",
+   "value": 82
+  },
+  {
+   "trait_type": "Epoch",
+   "display_type": "number",
+   "value": 4
+  },
+  {
+   "trait_type": "Minted",
+   "display_type": "date",
+   "value": 1838483923
+  }
+ ]
+}

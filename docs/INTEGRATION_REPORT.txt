@@ -98,7 +98,7 @@ market (solc 0.8.26, cancun)
                            mining, the five transactions with the check after each, checklist 27.5
   src/Interfaces.sol       minimal interfaces (SPEC 17 + the few PoolManager entry points)
   src/Sweep.sol            SPEC 28.2 steps 2-6
-  src/DryRunRenderer.sol   stand-in used ONLY by a mainnet dry run without RENDERER
+  (src/DryRunRenderer.sol was removed when the real renderer arrived: addendum A)
   src/local/LocalWETH.sol  WETH for chain id 31337 only
   script/Deploy.s.sol      deploy script (anvil, Sepolia, mainnet; dry-run mode; writes the manifest)
   script/Sweep.s.sol       testnet sweep script
@@ -400,7 +400,7 @@ agreement test between the miner's derivation and the contract's (checklist poin
   - Explorer source verification (two compilers, via-IR, CREATE2 for the hook) has not been attempted.
   - Checklist point 7 must still be done by hand on a live deployment (one real mint is the simplest proof).
   - Uniswap's Universal Router / Quoter against this hook are untested; tests use a minimal router.
-  - The final renderer does not exist; mainnet cannot be deployed without it (the script enforces this).
+  - (Resolved, addendum A.) The final renderer does not exist; mainnet cannot be deployed without it.
   - PROJECT must be able to receive ETH; the checklist simulates a transfer, but a multisig must be
     confirmed on the real chain.
   - Cross-block front-running of a large buyback queue (threat A26) is accepted by decision, not removed.
@@ -414,3 +414,34 @@ agreement test between the miner's derivation and the contract's (checklist poin
     benchmark cover them.
   - An anvil process forking Base on port 8593 (pid 7664) was already running on this machine before this
     work and is not mine; I left it alone. Every anvil I started has been stopped.
+
+
+ADDENDUM A. THE REAL RENDERER (2026-12-11)
+------------------------------------------
+Supersedes what sections above say about the renderer, DryRunRenderer and the RENDERER variable.
+
+  - contracts/core/src/Renderer.sol (the approved "Terminal" art, SPEC 16) is what the deploy script deploys
+    at nonce N+1 on every chain: Renderer(primes), one contract, 10,002 bytes of runtime code. The nonce and
+    address plan is unchanged (Primes N, Renderer N+1, hook call N+2, Token N+3, Collection N+4).
+  - PLACEHOLDER_RENDERER=true selects PlaceholderRenderer instead. Default false; refused on chain id 1 and
+    for the ownerless contracts. An existing placeholder passed as RENDERER is refused without the flag.
+  - RENDERER=<address> reuses a deployed renderer on any chain; it is no longer required on mainnet.
+  - src/DryRunRenderer.sol is deleted; a mainnet dry run deploys the real renderer in simulation.
+  - Check after step 2 and again in checklist point 1 (Deployer._checkRenderer): runtime code equals the
+    artifact with the immutable substituted, PRIMES() has the primes code hash, contractURI() and tokenURI
+    of the 15 sample vectors of ../core/test/fixtures/renderer.json equal the JS reference (SHA-256 of the
+    whole URI). foundry.toml may read ../core/test/fixtures for this.
+  - Manifest: new object "renderer" {contract, placeholder, address, primes, deployedByThisRun, codeSize,
+    runtimeCodeHash, creationCodeHash, referenceVectorsChecked}. abi/Renderer.json is exported.
+  - Tests: the fixture deploys the real renderer in every layer (MockRenderer is gone from this project);
+    52 local tests, 24 on the mainnet fork, 24 on the Sepolia fork, all passing. Dry runs against Sepolia
+    and mainnet state pass the checklist; the placeholder flag on chain id 1 stops with
+    "chain id 1: the placeholder renderer is for testnets only".
+  - Gas: the Renderer creation used 2,218,333 gas on a local anvil. By the ratio the other contracts
+    showed on Sepolia (about 7x) expect about 15.6 M there; this has not been sent to Sepolia.
+  - The renderer must not use opcodes newer than Cancun: the first build used CLZ and failed on the fork
+    with NotActivated; it was removed and a core test now forbids it.
+
+Sepolia with the real renderer (after `forge build` in ../core and ../market):
+  DEPLOYER_PRIVATE_KEY=<key> [PRIMES=<existing Primes>] [START_BITS, LAUNCH_BITS, MINT_START, SWEEPER as before] \
+    forge script script/Deploy.s.sol --rpc-url $SEPOLIA_RPC_URL --broadcast --slow

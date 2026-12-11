@@ -1,0 +1,63 @@
+{
+ "vector": 22,
+ "token": {
+  "tokenId": "4441",
+  "seed": "0x3445d7de4500eb79f13f2acc759bdeb9b7f06c774674b16682e6bc8b6a1a1c66",
+  "revealed": true,
+  "fallbackSeed": false,
+  "level": 89,
+  "epoch": 2,
+  "mintedAt": "1820787190",
+  "mintBlock": "27143792"
+ },
+ "name": "PQuantum #4441",
+ "attributes": [
+  {
+   "trait_type": "Tier",
+   "value": "Amber"
+  },
+  {
+   "trait_type": "Readout",
+   "value": "Nibbles"
+  },
+  {
+   "trait_type": "Chrome",
+   "value": "Bare"
+  },
+  {
+   "trait_type": "Effect",
+   "value": "None"
+  },
+  {
+   "trait_type": "Polarity",
+   "value": "Normal"
+  },
+  {
+   "trait_type": "Cursor",
+   "value": "Block"
+  },
+  {
+   "trait_type": "Prompt",
+   "value": "$"
+  },
+  {
+   "trait_type": "Seed",
+   "value": "Blockhash"
+  },
+  {
+   "trait_type": "Level",
+   "display_type": "number",
+   "value": 89
+  },
+  {
+   "trait_type": "Epoch",
+   "display_type": "number",
+   "value": 2
+  },
+  {
+   "trait_type": "Minted",
+   "display_type": "date",
+   "value": 1820787190
+  }
+ ]
+}

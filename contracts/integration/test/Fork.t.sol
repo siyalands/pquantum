@@ -18,7 +18,7 @@ contract MainnetForkTest is Scenarios {
     }
 }
 
-/// @notice Sepolia fork: the TESTNET variants and the placeholder renderer against the v4 PoolManager that the
+/// @notice Sepolia fork: the TESTNET variants and the real renderer against the v4 PoolManager that the
 ///         Uniswap deployments page lists for Sepolia (0xE03A1074c86CFeDd5C142C4F04F1a1536e203543) and Sepolia
 ///         WETH. Needs `SEPOLIA_RPC_URL`; `SEPOLIA_FORK_BLOCK` pins the block. Skipped when not set. This is the
 ///         rehearsal of the testnet deployment: same contracts, same chain id, same external addresses.

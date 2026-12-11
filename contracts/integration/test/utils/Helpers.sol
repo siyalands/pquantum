@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {
-    IPoolManagerLike,
-    IRendererLike,
-    ITokenLike,
-    ModifyLiquidityParams,
-    PoolKey,
-    SwapParams,
-    TokenData
-} from "../../src/Interfaces.sol";
+import {IPoolManagerLike, ITokenLike, ModifyLiquidityParams, PoolKey, SwapParams} from "../../src/Interfaces.sol";
 
 /// @notice Minimal swap router: one swap per call, settled for `msg.sender`. ETH owed is paid from `msg.value`
 ///         (the rest is refunded); TOKEN owed is pulled with `transferFrom`. Also runs the few other PoolManager
@@ -88,18 +80,6 @@ contract Router {
                 manager.settle();
             }
         }
-    }
-}
-
-/// @notice Stand-in renderer for the ownerless contracts in tests (the final renderer does not exist yet and the
-///         testnet placeholder refuses chain id 1). Returns its input ABI-encoded.
-contract MockRenderer is IRendererLike {
-    function tokenURI(TokenData calldata token) external pure returns (string memory) {
-        return string(abi.encode(token));
-    }
-
-    function contractURI() external pure returns (string memory) {
-        return "contract-uri";
     }
 }
 

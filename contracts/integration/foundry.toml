@@ -24,6 +24,7 @@ gas_limit = "18446744073709551615"
 fs_permissions = [
     { access = "read", path = "../core/out" },
     { access = "read", path = "../core/data" },
+    { access = "read", path = "../core/test/fixtures" },
     { access = "read", path = "../market/out" },
     { access = "read", path = "./fixtures" },
     { access = "read-write", path = "./deployments" },

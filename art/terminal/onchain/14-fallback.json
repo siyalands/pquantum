@@ -1,0 +1,63 @@
+{
+ "vector": 587,
+ "token": {
+  "tokenId": "3253",
+  "seed": "0x7ab732beb3c1d41b8037da7aff3a0af5d3dfa05fc02778b5139c8680800162cf",
+  "revealed": true,
+  "fallbackSeed": true,
+  "level": 94,
+  "epoch": 4,
+  "mintedAt": "1818913054",
+  "mintBlock": "25853955"
+ },
+ "name": "PQuantum #3253",
+ "attributes": [
+  {
+   "trait_type": "Tier",
+   "value": "Slate"
+  },
+  {
+   "trait_type": "Readout",
+   "value": "Bytes"
+  },
+  {
+   "trait_type": "Chrome",
+   "value": "Rule"
+  },
+  {
+   "trait_type": "Effect",
+   "value": "Scanlines"
+  },
+  {
+   "trait_type": "Polarity",
+   "value": "Normal"
+  },
+  {
+   "trait_type": "Cursor",
+   "value": "Block"
+  },
+  {
+   "trait_type": "Prompt",
+   "value": ">"
+  },
+  {
+   "trait_type": "Seed",
+   "value": "Fallback"
+  },
+  {
+   "trait_type": "Level",
+   "display_type": "number",
+   "value": 94
+  },
+  {
+   "trait_type": "Epoch",
+   "display_type": "number",
+   "value": 4
+  },
+  {
+   "trait_type": "Minted",
+   "display_type": "date",
+   "value": 1818913054
+  }
+ ]
+}

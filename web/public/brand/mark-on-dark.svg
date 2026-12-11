@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- PQuantum mark, on-dark. Artwork is outlined: no font needed. Delete #background for a transparent logo. -->
+  <rect id="background" width="512" height="512" fill="#0C0D0F"/>
+  <g id="artwork"><g><rect x="136.000" y="316.000" width="40.000" height="40.000" fill="#EDE9DF"/><rect x="136.000" y="156.000" width="40.000" height="40.000" fill="#EDE9DF"/><rect x="176.000" y="276.000" width="40.000" height="40.000" fill="#EDE9DF"/><rect x="176.000" y="196.000" width="40.000" height="40.000" fill="#EDE9DF"/><rect x="256.000" y="356.000" width="40.000" height="40.000" fill="#EDE9DF"/><rect x="256.000" y="116.000" width="40.000" height="40.000" fill="#EDE9DF"/><rect x="296.000" y="316.000" width="40.000" height="40.000" fill="#EDE9DF"/><rect x="296.000" y="156.000" width="40.000" height="40.000" fill="#EDE9DF"/><rect x="336.000" y="276.000" width="40.000" height="40.000" fill="#EDE9DF"/><rect x="336.000" y="196.000" width="40.000" height="40.000" fill="#FF4F2B"/></g></g>
+</svg>

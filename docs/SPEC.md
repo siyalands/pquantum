@@ -38,6 +38,7 @@ argued):
 | Rent ledger and reference examples | `sim/rent_reference.py`, `sim/results/v7_rent.md`, `economy_vectors.json` | invariant holds; reference examples reproduce to the wei |
 | Collection implementation | `contracts/core` | 155 tests green (run in the integration pass); gas in section 20.1 |
 | Token and hook implementation | `contracts/market` | 84 local and 80 mainnet-fork tests green (run in the integration pass); gas in section 20.3 |
+| Renderer ("Terminal" art) | `contracts/core/src/Renderer.sol`, reference `art/terminal/generator.js` | `tokenURI` byte-identical to the JS reference on 739 vectors; 19 tests; size and gas in sections 16.6 and 20.4 |
 | The real contracts together | `contracts/integration` | 48 local tests (two variants, 6 of them invariants), 22 on a mainnet fork, 22 on a Sepolia fork, all green; `docs/INTEGRATION_REPORT.txt` |
 | TOKEN outstanding at the opening (v1.1) | `sim/pregate_burn.py`, `sim/results/v8_pregate_burn.md` | section 21.6 |
 | Buyback queue and cap (v1.1) | `sim/buyback_queue.py`, `sim/results/v9_buyback_queue.md` | section 21.7 |
@@ -81,7 +82,7 @@ sent to any public network.
 | Opening | The `openPool()` transaction: the pool is created from the launch reserve and trading starts. Possible once 1016 tokens are minted (the gate) |
 | Queue | After the opening: ETH held by the hook waiting to be spent on buyback |
 | Reveal | Fixing a token's seed from its commit and the hash of the block after its mint block |
-| Seed | 32 bytes that determine the character; input to the renderer |
+| Seed | 32 bytes that determine a token's traits and its readout; input to the renderer (section 16) |
 
 ---
 
@@ -95,7 +96,7 @@ sent to any public network.
 | `Collection` | ERC-721. Lock verification, difficulty controller, epochs and price, payment split, rent accounting, burn (mints TOKEN), seed reveal, ERC-2981 | none |
 | `Token` | ERC-20 with EIP-2612 permit. No supply at deployment; minted by `Collection` on burns and once by `Hook` at the pool opening; anyone may burn their own balance | none |
 | `Hook` | Uniswap v4 hook for the single ETH/TOKEN pool: launch reserve, pool opening, trading gate, trade fee, launch fee decay, liquidity lock; treasury: project share, buyback-and-burn | none |
-| `Renderer` | Builds `tokenURI` and `contractURI`. Art is not specified here; only the interface (section 16) | none |
+| `Renderer` | Builds `tokenURI` and `contractURI` on-chain: the "Terminal" art (section 16). Stateless; reads the field primes from `Primes` | none |
 
 No contract has an owner, admin, pauser, proxy, upgrade path, parameter setter, minter list or withdrawal
 function other than those specified here. Every address and number is a compile-time constant or a
@@ -1135,12 +1136,17 @@ marketplaces that ignore it pay nothing.
 
 ---
 
-## 16. Renderer interface
+## 16. Renderer
 
-Art direction: **"Stipple"** (braille-dot portraits), chosen by the owner and being redrawn in
-`art/stipple/`. The interface below stands unchanged; the renderer contract is written after the art is
-approved. The core depends only on this interface; `RENDERER` is an immutable of `Collection`, and the
-`Collection` constructor requires it to have code.
+Art: **"Terminal"**, approved by the owner as rendered in `art/terminal/` (level shown). Each token is one
+terminal screen: the session in which its lock was broken and, below it, the token's 256-bit seed shown
+twice, as a hex dump and as a "readout" drawn from the same 32 bytes. `art/terminal/NOTES.txt` describes the
+design; `art/terminal/generator.js` (with `data/traits.js`, `data/primes.js`) is the **reference renderer**.
+The contract is `contracts/core/src/Renderer.sol`. (The earlier direction "Stipple" is dropped; `art/stipple/`
+is not used by anything.)
+
+The core depends only on the interface below, which is unchanged; `RENDERER` is an immutable of
+`Collection`, and the `Collection` constructor requires it to have code.
 
 ```solidity
 interface IRenderer {
@@ -1163,12 +1169,114 @@ interface IRenderer {
 }
 ```
 
-Requirements: both functions are `view`, MUST NOT revert for any input (including `revealed = false`), and
-depend only on their arguments and on immutable art data. The image MUST be a function of `seed` only (the
-plan: the level is not drawn); `level`, `epoch`, `mintedAt` may appear as metadata attributes. The renderer
-has no owner and cannot be replaced, so it MUST be finished and tested (byte-for-byte against the JS
-reference renderer) before `Collection` is deployed. `Collection.tokenURI(id)` reverts `NoSuchToken` for
-unminted or burned ids, otherwise returns `RENDERER.tokenURI(data)`; `Collection.contractURI()` forwards.
+`Collection.tokenURI(id)` reverts `NoSuchToken` for unminted or burned ids, otherwise returns
+`RENDERER.tokenURI(data)`; `Collection.contractURI()` forwards.
+
+### 16.1 Rules
+
+- `Renderer(address primes)`: the constructor reverts `BadPrimes` unless `primes.codehash == PRIMES_CODEHASH`
+  (section 4.3) and stores it as the immutable `PRIMES`. There is nothing else: no owner, no setter, no
+  storage, no upgrade path, no call that can change state, no chain id check (the same contract on every
+  chain). External functions: `tokenURI`, `contractURI`, `PRIMES`.
+- Both views MUST NOT revert for any ABI-valid input, including `revealed = false`, levels that have no
+  prime, and the largest value of every field.
+- **Byte identity.** For every input `tokenURI(token)` MUST equal `PQTerminal.tokenURI(token)` of
+  `generator.js`, and `contractURI()` MUST equal `PQTerminal.contractURI()`, byte for byte. The serialisation
+  (attribute order, number formats, whitespace: none) is defined by `generator.js` alone. A change to the
+  art is a change to `generator.js`, then to the contract, then new vectors; never the other way round.
+- **What the image depends on.** This replaces the v1.1 sentence "the image MUST be a function of `seed`
+  only; the level is not drawn". The approved design draws all of `TokenData`:
+
+  | Drawn | From |
+  |---|---|
+  | `#<tokenId>` in the header, `pq break <tokenId>` | `tokenId` |
+  | `field p = 0x…` | `level`, and the prime `p_level` read from `PRIMES` (whole up to 16 hex digits, else first 7, `..`, last 7) |
+  | `lock <level> bit, prime order` | `level` |
+  | `seed blockhash <mintBlock + 1>` (the reveal target, 13.1); `seed fallback, commit only` when `fallbackSeed`; `seed waits for block <mintBlock + 1>` while sealed | `mintBlock`, `fallbackSeed`, `revealed` |
+  | `epoch <epoch>`, `YYYY-MM-DD HH:MM UTC` | `epoch`, `mintedAt` |
+  | palette, readout, chrome, effect, polarity, cursor, prompt character; the hex dump and the readout | `seed` only |
+
+  Every one of these is fixed at mint or at the reveal, so a token's image changes exactly once (sealed →
+  revealed, announced by `MetadataUpdate`) and never afterwards. Rarity comes from the seed alone. Fixed
+  text (`curve y^2 = x^3 - 3x + b`, `solve k*G = P ok`) is true of every minted lock (sections 5 to 7).
+  Nothing else is drawn; the renderer never sees the miner, the serial, the commit or the curve constant.
+
+### 16.2 Traits
+
+The seed is 32 bytes, `s[0]` the most significant. A slot's draw selects the first value whose cumulative
+weight exceeds it. The multipliers are odd, hence bijections on 16 / 8 bits: every draw is exactly uniform.
+
+| Slot | Draw | Values and weights |
+|---|---|---|
+| Tier | `((s[0]·256 + s[1]) · 40503) mod 65536` | Slate 30147, Phosphor 17695, Amber 9830, Paper 5243, Cobalt 2294, Spectrum 327 (of 65536) |
+| Readout | `(s[2] · 157) mod 256` | Bits 102, Bytes 70, Nibbles 54, Strip 30 |
+| Chrome | `(s[3] · 157) mod 256` | Bare 87, Rule 72, Bar 51, Frame 31, Double 15 |
+| Effect | `(s[4] · 157) mod 256` | None 184, Scanlines 44, Glow 20, CRT 8 |
+| Polarity | `(s[5] · 157) mod 256` | Normal 243, Reverse 13 |
+| Cursor | `(s[6] · 157) mod 256` | Block 141, Underline 56, Bar 33, Hollow 26 |
+| Prompt | `(s[7] · 157) mod 256` | `$` 102, `>` 56, `#` 36, `%` 26, `]` 18, `:` 10, `?` 8 |
+
+Clash rules, in this order; metadata reports the value after them: (1) Paper → Effect None, Polarity
+Normal; (2) Spectrum → Polarity Normal; (3) Reverse → Glow becomes None, CRT becomes Scanlines. Palettes,
+geometry and the four readouts are in `data/traits.js`, `generator.js` and `NOTES.txt`.
+
+### 16.3 Sealed tokens
+
+While `revealed` is false the renderer ignores `seed` and `fallbackSeed` and draws the sealed screen: Slate
+palette, bare chrome, block cursor, `$` prompt, the seed line `waits for block <mintBlock + 1>`, the empty
+slot matrix captioned `seed.bits  sealed`, and a dump of dashes. Token id, level, field prime, epoch and
+date are shown as for a revealed token.
+
+### 16.4 Metadata
+
+`tokenURI` is `data:application/json;base64,` followed by the base64 (standard alphabet, padded) of
+
+```
+{"name":"PQuantum #<tokenId>","description":"<text>","image":"data:image/svg+xml;base64,<base64 of the SVG>","attributes":[<attributes>]}
+```
+
+with no whitespace between tokens. Attributes, in this order: for a revealed token the seven slots
+`Tier`, `Readout`, `Chrome`, `Effect`, `Polarity`, `Cursor`, `Prompt` as
+`{"trait_type":"<slot>","value":"<name>"}` with the names of `data/traits.js` (a sealed token has none of
+them); then `Seed` with value `Sealed`, `Fallback` or `Blockhash`; then
+`{"trait_type":"Level","display_type":"number","value":<level>}`, the same for `Epoch`, and
+`{"trait_type":"Minted","display_type":"date","value":<mintedAt>}`. Every character of the JSON and of the
+SVG is printable ASCII and none needs a JSON escape. The SVG is 1000 × 1000 user units, uses `rect`,
+`text`, `path`, one or two `pattern`s and at most one `filter`; no script, no animation, no external
+resource, no embedded font (every text run carries `textLength`, so the grid holds with any font).
+
+`contractURI` is `data:application/json;base64,` and the base64 of
+`{"name":"PQuantum","description":"<the same text>"}`. It has no image and no link.
+
+### 16.5 Inputs the collection never produces
+
+The renderer answers them without reverting, and the reference defines the answer: a `level` outside
+40…256 has no prime and the field line reads `p = `; a `tokenId` of 48 digits or more pushes the
+right-aligned header to a negative `x` (the id is still printed in full); any `mintedAt` up to 2⁶⁴ − 1 is a
+valid date of the proleptic Gregorian calendar; `mintBlock + 1` cannot overflow. Malformed calldata (a
+boolean that is not 0 or 1, dirty high bits) is rejected by the ABI decoder like in any contract; the
+collection cannot send it.
+
+### 16.6 Implementation and evidence
+
+- One contract, `Renderer`: 10 002 bytes of runtime code (limit 24 576), creation code 10 194 bytes plus one
+  constructor word. It needs Cancun (`MCOPY`) and nothing newer. Deployment used 2 218 333 gas on a local
+  chain; at the ratio the other contracts showed on Sepolia (about 7×, roughly 1 580 gas per byte of code)
+  expect about 15.6 million gas there.
+- `tokenURI` gas, section 20.4: about 0.53 M sealed, 0.6 to 1.6 M revealed; the base64 passes are most of it.
+- Vectors: `contracts/core/tools/gen_renderer_vectors.js` writes `contracts/core/test/fixtures/renderer.json`
+  from `generator.js` (739 tokens: every tier with every readout, every value of every slot on every tier,
+  every raw clash combination, all 217 levels, levels without a prime, token ids from 1 to 2²⁵⁶ − 1, date and
+  block edge cases, sealed and fallback states, extreme seeds; for each the SHA-256 of the SVG and of the
+  whole URI). `--check` fails if the committed file is stale.
+- Tests (`contracts/core/test/Renderer.t.sol`, no FFI): byte identity on all vectors; exact trait weights
+  by enumerating all 65 536 tier draws and all 256 draws of each slot; clash rules; distribution over 60 000
+  seeds; JSON validity and attributes; never reverts (two fuzz tests, 1000 runs each); gas; no storage
+  access and no state-changing opcode in the code; the collection passes its stored data unchanged.
+- The deploy script compares a deployed renderer with the reference before anything depends on it
+  (section 27.3 step 2).
+- `art/terminal/onchain/` holds SVGs decoded from the contract's own `tokenURI`, and their PNGs
+  (`contracts/core/tools/extract_renderer_samples.js`).
 
 ---
 
@@ -1611,6 +1719,27 @@ including the 21 000 (`contracts/integration`, `test_gas_fullFlows`): buy exact 
 A buyback adds roughly 70–135k gas to the swap that carries it; the `try` wrapper about 3k. Not measured:
 `unwrapRoyalties()` alone, and anything through Uniswap's Universal Router.
 
+### 20.4 Renderer (measured)
+
+`tokenURI` is a view, so nobody pays for it; what matters is the gas cap a node puts on `eth_call`. Measured
+in `contracts/core` (`test_renderer_gas_*`, `snapshots/Renderer.json`) over the 739 vectors, as the gas of
+the call plus 21 000 and the calldata. The spread inside a tier comes from the readout and the seed (how
+many marks are lit), not from the palette.
+
+| Token | Lightest vector | Heaviest vector |
+|---|---|---|
+| sealed | 532 136 | 604 089 |
+| Slate | 615 201 | 1 554 223 |
+| Phosphor | 729 580 | 1 183 047 |
+| Amber | 733 071 | 1 221 314 |
+| Paper | 636 759 | 1 525 187 |
+| Cobalt | 735 544 | 1 145 089 |
+| Spectrum | 659 692 | 1 636 296 |
+
+Worst case found: 1 636 296 (Spectrum, Bits readout with all 256 bits lit, CRT effect, bar chrome, a
+78-digit token id, level 256). `contractURI`: 33 380. The returned URI is 7 to 16 KB. About three quarters
+of the gas is the two base64 passes (the SVG, then the JSON that contains it).
+
 ---
 
 ## 21. Simulation evidence
@@ -1962,7 +2091,9 @@ Still not verified:
 - The 217 primes were re-read from `curves/table.json`; the full independent re-verification of that table
   (`verify.py --minimal` above 80 bits) was not completed by its author, but only primality and shape of
   `p` matter now, and those are checked by the fast path and by a contract test.
-- **The renderer** does not exist; the Stipple art is being redrawn.
+- **The renderer** (section 16) is compared with its JS reference byte for byte, and its SVG was rasterised
+  with headless Chrome only. How marketplaces and wallets rasterise it (fonts, the one blur filter of the
+  Glow effect) was not checked on any of them; it has had no external review.
 - **The miner's own figures** quoted in sections 18 and 23 (order-search times, the 7 s figure) are taken
   from `miner/SPEC_ISSUES.txt` and `miner/BENCHMARK.md` as reported; they were not re-run for this revision.
 - `sim/lock_reference.py` answers `isPrime(2)` and `isPrime(3)` with false, the contract with true
@@ -1974,7 +2105,8 @@ Still not verified:
 
 Decided since v1 and written into this file as rules: no deployer ETH and no genesis supply; 25 / 75 split
 before the gate; gate at 1016; `LAUNCH_PRICE` = 0.000005 ETH; launch fee 50 % → 5 % over 60 s; testnets
-first with sweepable variants, mainnet ownerless; art direction "Stipple".
+first with sweepable variants, mainnet ownerless; art direction "Stipple" (since replaced by "Terminal",
+section 16).
 
 The three decisions analysed in `docs/SPEC_CHANGES.txt` (section "Owner decisions needed") are made. All
 are **final** and are the rules of this file:
@@ -1994,8 +2126,8 @@ Still open from v1:
 
 1. **Seed source and block builders.** The hash of the block after the mint can be ground by that block's
    builder, so a miner who is or pays a builder can choose traits (13.5). *Recommendation:* keep the block
-   hash unless the Stipple set gets a top rarity tier valuable enough to interest a builder; decide when the
-   art is approved.
+   hash. The approved art has one tier at 0.5 % (Spectrum, section 16.2), the obvious target for a builder;
+   whether that is valuable enough to matter is the owner's call before mainnet.
 2. **Deployment parameters:** `PROJECT` address (a multisig; it can never be changed and must be able to
    receive ETH), `MINT_START` (at least 24 h after the contracts and the miner are public). (Names and
    symbols are decided: section 3.4.)
@@ -2005,8 +2137,10 @@ Still open from v1:
    devices and move START by ±2 if "one core, about 10 s" is off.
 4. **Frozen economy numbers:** trade fee 5 %, project share 25 %, buyback shift 1 % per block. Final unless
    the owner says otherwise before mainnet.
-5. **Immutable renderer.** The renderer contract is written after the Stipple art is approved; "JS and
-   Solidity output identical on a large seed set" is a hard gate before the collection is deployed.
+5. **Immutable renderer.** Written for the approved "Terminal" art (section 16). "JS and Solidity output
+   identical on a large seed set" is met in the tests (739 vectors) and is checked again on the deployed
+   contract by the deploy script. Still the owner's to decide: the description text and whether
+   `contractURI` should carry an image or a link (it has neither).
 6. **Idle relief** (two bits after an idle hour): kept.
 7. **Mint cost** about 0.33–0.37M gas at the expected levels (measured): accepted.
 8. *Optional, not recommended for v1.1:* a minimum budget for the in-swap buyback (threat A33).
@@ -2035,7 +2169,8 @@ and simulated against forks of Sepolia and mainnet; it has not been sent to any 
    each of four layers plus invariants. A deferred hook share cannot be produced with the real hook, whose
    `receive()` never reverts; `flushToHook` after a forced deferral is tested in `contracts/core` with a
    failing hook double.)
-3. The renderer is final (mainnet) or the placeholder renderer is used (testnet, section 28).
+3. The renderer is final: `Renderer` of `contracts/core` (section 16), on mainnet and on testnets alike. The
+   placeholder renderer exists only for a testnet run that asks for it explicitly (section 28.1).
 
 ### 27.2 How the contracts learn each other's addresses
 
@@ -2068,7 +2203,7 @@ mined and checked.
 | # | Nonce | Transaction | Check before continuing |
 |---|---|---|---|
 | 1 | `N` | `CREATE` **Primes**: init code `0x611b2180600a5f395ff3 ‖ 0x00 ‖ primes.bin` (any init code whose runtime is exactly `0x00 ‖ primes.bin` will do) | `extcodehash == PRIMES_CODEHASH`, code length 6945 |
-| 2 | `N+1` | `CREATE` **Renderer** | code present; `tokenURI` of a sealed and of a revealed sample equals the JS reference |
+| 2 | `N+1` | `CREATE` **Renderer**`(primes)` (one contract; no data contract) | runtime code equals the artifact; `PRIMES()` has `PRIMES_CODEHASH`; `contractURI()` and `tokenURI` of the sample vectors of `contracts/core/test/fixtures/renderer.json` (15 tokens: sealed, revealed, every tier) equal the JS reference (SHA-256 of the whole URI) |
 | 3 | — | off-chain: `tokenPred = CREATE(D, N+3)`, `collectionPred = CREATE(D, N+4)`; build the hook init code `creationCode ‖ abi.encode(POOL_MANAGER, tokenPred, collectionPred, WETH, PROJECT)` (for `TestnetHook`: the same followed by `SWEEPER`); mine the salt (27.4) | the mined address has `addr & 0x3FFF == 0x2ACC` |
 | 4 | `N+2` | call the CREATE2 deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C` with calldata `salt ‖ initCode` → **Hook** | code at the mined address; `Hook.TOKEN() == tokenPred`, `Hook.COLLECTION() == collectionPred`, `PROJECT`, `WETH`, `POOL_MANAGER`, `CAP_DIVISOR == 125`, `LAUNCH_PRICE`, `INIT_SQRT_PRICE_X96 == 0x1bf36ae31d6e461e24ca4ec9691` |
 | 5 | `N+3` | `CREATE` **Token**`("PQuantum", "PQ", hook, collectionPred)` | deployed address `== tokenPred`; `totalSupply() == 0`; `launchMinted() == false` |
@@ -2118,7 +2253,9 @@ broadcast, so a deployment that would fail the checklist is never sent. The expl
 point 1 and point 7 are done by hand.
 
 1. **Code.** Runtime code hash of `Primes`, `Renderer`, `Hook`, `Token`, `Collection` equals the hash
-   computed from the recorded artifacts (immutables substituted). Sources verified on the block explorer
+   computed from the recorded artifacts (immutables substituted). The renderer is also compared with the JS
+   reference again (as in 27.3 step 2); the ownerless contracts are refused with anything but the real
+   renderer. Sources verified on the block explorer
    with the exact compiler settings of each project.
 2. **No admin surface (mainnet).** The runtime code of `Hook` and `Collection` does not contain the
    selectors of `sweep()` or `SWEEPER()`; `Hook` contains none of the reference's owner selectors.
@@ -2153,7 +2290,7 @@ point 1 and point 7 are done by hand.
 | CREATE2 deployer | `0x4e59b44847b379578588920cA78FbF26c0B4956C` | same address; check it has code |
 | `PROJECT` | the owner's multisig | the test deployer |
 | `START_BITS` / `LAUNCH_BITS` | 54 / 86 | chosen per test run (for example 40 / 44 to reach the gate quickly) |
-| Renderer | final Stipple renderer | `PlaceholderRenderer` (section 28.1) |
+| Renderer | `Renderer` (section 16) | `Renderer`, the same code; `PlaceholderRenderer` only with `PLACEHOLDER_RENDERER=true` (section 28.1) |
 | Names | `PQuantum` / `PQ`, `PQuantum` / `PQUANTUM` | the same |
 
 Order of work: local anvil fork of mainnet with the mainnet contracts (free, repeatable) → Sepolia with the
@@ -2181,12 +2318,14 @@ the parents expose for them — `Collection._checkLock` is `internal virtual` (u
 contracts. `sweep()` breaks invariant 11.5 and the hook's books on that deployment by design: after a sweep
 the deployment is retired.
 
-A placeholder renderer for testnets is needed because the `Collection` constructor requires renderer code:
+Testnets use the real renderer (section 16) like mainnet. A placeholder renderer remains from the time
+before the art existed (the `Collection` constructor requires renderer code) and is deployed only when the
+deploy script is run with `PLACEHOLDER_RENDERER=true`; the script refuses that flag on chain id 1 and refuses
+an already deployed placeholder unless the flag is set. It is
 `PlaceholderRenderer` in `contracts/core/src/testnet/` (`SPEC_CHANGES.txt`, core change K-2). It implements
 section 16, never reverts, returns a small valid `data:` URI whose SVG shows the token id, the level and
 the seed (or "sealed"), names itself a placeholder in every output and through `IS_PLACEHOLDER()`, and its
-constructor reverts `MainnetForbidden` on chain id 1. Drawing the level is a deliberate departure from the
-rule that the final art depends on the seed alone: this contract is a test aid, not art.
+constructor reverts `MainnetForbidden` on chain id 1. This contract is a test aid, not art.
 
 `contracts/integration/script/Sweep.s.sol` performs steps 2 to 6 of 28.2 and prints the amounts; it refuses
 chain id 1.

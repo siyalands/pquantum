@@ -1,0 +1,63 @@
+{
+ "vector": 32,
+ "token": {
+  "tokenId": "4890",
+  "seed": "0x4ff1c201cbd4dbd06712550373f813714f99f3fd61abe4f6f4d8f069daa43279",
+  "revealed": true,
+  "fallbackSeed": false,
+  "level": 60,
+  "epoch": 4,
+  "mintedAt": "1838136856",
+  "mintBlock": "25772647"
+ },
+ "name": "PQuantum #4890",
+ "attributes": [
+  {
+   "trait_type": "Tier",
+   "value": "Paper"
+  },
+  {
+   "trait_type": "Readout",
+   "value": "Strip"
+  },
+  {
+   "trait_type": "Chrome",
+   "value": "Rule"
+  },
+  {
+   "trait_type": "Effect",
+   "value": "None"
+  },
+  {
+   "trait_type": "Polarity",
+   "value": "Normal"
+  },
+  {
+   "trait_type": "Cursor",
+   "value": "Block"
+  },
+  {
+   "trait_type": "Prompt",
+   "value": ">"
+  },
+  {
+   "trait_type": "Seed",
+   "value": "Blockhash"
+  },
+  {
+   "trait_type": "Level",
+   "display_type": "number",
+   "value": 60
+  },
+  {
+   "trait_type": "Epoch",
+   "display_type": "number",
+   "value": 4
+  },
+  {
+   "trait_type": "Minted",
+   "display_type": "date",
+   "value": 1838136856
+  }
+ ]
+}

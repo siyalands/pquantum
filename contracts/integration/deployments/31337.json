@@ -24,7 +24,7 @@
     "hookFlags": 10956,
     "launchBits": 40,
     "launchPriceWei": "5000000000000",
-    "mintStart": 1796999495,
+    "mintStart": 1797018750,
     "openGasFloor": 500000,
     "priceEpoch0Wei": "69000000000000",
     "priceLimitBps": 100,
@@ -36,7 +36,7 @@
     "tokenSymbol": "PQ",
     "tradingOpensAt": 1016
   },
-  "deployTimestamp": 1796999375,
+  "deployTimestamp": 1797015150,
   "dryRun": false,
   "firstNonce": 2,
   "fromBlock": 0,
@@ -61,5 +61,16 @@
     "tickUpper": 887220
   },
   "project": "PQuantum",
+  "renderer": {
+    "address": "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9",
+    "codeSize": 10002,
+    "contract": "Renderer",
+    "creationCodeHash": "0x26d9d8c5a7717857fc2dee51044583df67a4028e07383140f409ef28b1f6bae7",
+    "deployedByThisRun": true,
+    "placeholder": false,
+    "primes": "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0",
+    "referenceVectorsChecked": 15,
+    "runtimeCodeHash": "0x3f38d98ec8335fe6d899719b57786e4f8fa20d4b7b12db34f74c341e8fdd3551"
+  },
   "testnetVariants": true
 }

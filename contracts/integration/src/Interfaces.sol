@@ -20,6 +20,8 @@ struct TokenData {
 interface IRendererLike {
     function tokenURI(TokenData calldata token) external view returns (string memory);
     function contractURI() external view returns (string memory);
+    /// The real renderer only (`Renderer` of contracts/core): the prime table it reads the field primes from.
+    function PRIMES() external view returns (address);
 }
 
 interface ICollectionLike {

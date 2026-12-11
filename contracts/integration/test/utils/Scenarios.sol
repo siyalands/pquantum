@@ -5,6 +5,7 @@ import {
     ICollectionLike,
     IHookLike,
     IPoolManagerLike,
+    IRendererLike,
     IWETHLike,
     ModifyLiquidityParams,
     SwapParams,
@@ -779,24 +780,121 @@ abstract contract Scenarios is Fixture, Sweep {
         (bytes32 seed40, bool revealed40, bool fallback40) = collection.seedOf(40);
         assertTrue(revealed40 && !fallback40 && seed40 != bytes32(0));
 
+        // every layer has the real renderer of contracts/core (the art), not the placeholder
+        assertFalse(dep.rendererIsPlaceholder);
+        assertFalse(_isPlaceholderRenderer(dep.renderer));
+        assertGt(dep.rendererVectorsChecked, 1, "compared with the JS reference at deployment");
+        assertEq(IRendererLike(dep.renderer).PRIMES(), dep.primes);
+        assertEq(collection.RENDERER(), dep.renderer);
+
+        // the collection hands the renderer exactly its stored data
         string memory uri = collection.tokenURI(40);
-        if (testnet) {
-            // the testnet placeholder renderer of contracts/core
-            assertEq(_prefix(uri, 29), "data:application/json;base64,", "a data URI");
-            assertEq(_prefix(collection.contractURI(), 29), "data:application/json;base64,");
-            (bool ok, bytes memory ret) = dep.renderer.staticcall(abi.encodeWithSignature("IS_PLACEHOLDER()"));
-            assertTrue(ok && abi.decode(ret, (bool)), "marked as a placeholder");
-        } else {
-            TokenData memory t = abi.decode(bytes(uri), (TokenData));
-            assertEq(t.tokenId, 40);
-            assertEq(t.seed, seed40);
-            assertTrue(t.revealed);
-            assertEq(t.level, collection.levelOf(40));
-            assertEq(t.epoch, 2);
-            assertEq(t.mintedAt, collection.mintedAt(40));
-            assertEq(t.mintBlock, collection.mintBlock(40));
-        }
+        assertEq(_prefix(uri, 29), "data:application/json;base64,", "a data URI");
+        TokenData memory t = TokenData({
+            tokenId: 40,
+            seed: seed40,
+            revealed: true,
+            fallbackSeed: false,
+            level: collection.levelOf(40),
+            epoch: 2,
+            mintedAt: collection.mintedAt(40),
+            mintBlock: collection.mintBlock(40)
+        });
+        assertEq(uri, IRendererLike(dep.renderer).tokenURI(t), "revealed token");
+        assertEq(collection.contractURI(), IRendererLike(dep.renderer).contractURI());
+
+        // a token that is not revealed yet is drawn sealed, whatever else is known about it
+        _mintTo(41);
+        (, bool revealed41,) = collection.seedOf(41);
+        assertFalse(revealed41);
+        t = TokenData({
+            tokenId: 41,
+            seed: bytes32(0),
+            revealed: false,
+            fallbackSeed: false,
+            level: collection.levelOf(41),
+            epoch: 2,
+            mintedAt: collection.mintedAt(41),
+            mintBlock: collection.mintBlock(41)
+        });
+        string memory sealedUri = collection.tokenURI(41);
+        assertEq(sealedUri, IRendererLike(dep.renderer).tokenURI(t), "sealed token");
+        assertTrue(keccak256(bytes(sealedUri)) != keccak256(bytes(uri)));
         _checkBooks();
+    }
+
+    /// @dev The placeholder renderer exists only behind the explicit flag, and only on testnets: a second,
+    ///      complete deployment with the flag passes the checklist there; without the flag an already deployed
+    ///      placeholder is refused; with the ownerless contracts the flag itself is refused.
+    function test_deployment_placeholderRendererOnlyBehindTheFlag() public {
+        address d2 = makeAddr("pquantum.integration.deployer2");
+        Config memory c = cfg;
+        c.primes = dep.primes;
+        c.mintStart = uint64(block.timestamp + 3600);
+        c.placeholderRenderer = true;
+        if (!testnet) {
+            vm.expectRevert(
+                abi.encodeWithSelector(CheckFailed.selector, "config: the placeholder renderer is for testnets only")
+            );
+            this.checkConfigExternal(c);
+            return;
+        }
+        Plan memory p = _plan(c, d2, 0);
+        vm.startPrank(d2);
+        Deployment memory second = _execute(c, p);
+        vm.stopPrank();
+        assertTrue(second.rendererIsPlaceholder && second.rendererVectorsChecked == 0);
+        assertTrue(_isPlaceholderRenderer(second.renderer));
+        assertEq(
+            second.renderer, vm.computeCreateAddress(d2, 0), "Primes reused: the renderer is the first transaction"
+        );
+        assertEq(vm.getNonce(d2), 4, "renderer, hook, token, collection");
+        _checklist(c, second);
+        assertEq(ICollectionLike(second.collection).RENDERER(), second.renderer);
+
+        // the same placeholder, reused by address: accepted with the flag, refused without it
+        c.renderer = second.renderer;
+        (bool placeholder,) = _checkRenderer(c, second.renderer);
+        assertTrue(placeholder);
+        c.placeholderRenderer = false;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CheckFailed.selector, "renderer: this is the testnet placeholder; ask for it explicitly"
+            )
+        );
+        this.checkRendererExternal(c, second.renderer);
+
+        // and the real renderer is refused when the placeholder was asked for
+        c.placeholderRenderer = true;
+        vm.expectRevert(
+            abi.encodeWithSelector(CheckFailed.selector, "renderer: the placeholder was asked for, this is not it")
+        );
+        this.checkRendererExternal(c, dep.renderer);
+    }
+
+    /// @dev A renderer that is neither the artifact of contracts/core nor the placeholder is refused, and so is
+    ///      one whose prime table is not the prime table.
+    function test_deployment_refusesAnyOtherRenderer() public {
+        Config memory c = cfg;
+        vm.expectRevert(abi.encodeWithSelector(CheckFailed.selector, "renderer: runtime code is not the artifact"));
+        this.checkRendererExternal(c, address(router));
+        vm.expectRevert(abi.encodeWithSelector(CheckFailed.selector, "renderer: no code"));
+        this.checkRendererExternal(c, address(0xBEEF));
+        // the real renderer already deployed is accepted by address, and found identical to the JS reference
+        (bool placeholder, uint256 vectors) = _checkRenderer(c, dep.renderer);
+        assertTrue(!placeholder && vectors == dep.rendererVectorsChecked);
+        // its constructor accepts nothing but the prime table
+        bytes memory init = abi.encodePacked(vm.getCode(ART_RENDERER), abi.encode(address(router)));
+        (address made,) = _tryCreate(init);
+        assertEq(made, address(0), "Renderer with a wrong prime table");
+    }
+
+    function checkConfigExternal(Config memory c) external view {
+        _checkConfig(c);
+    }
+
+    function checkRendererExternal(Config memory c, address renderer) external view {
+        _checkRenderer(c, renderer);
     }
 
     function _prefix(string memory s, uint256 n) internal pure returns (string memory) {
