@@ -1,0 +1,7 @@
+# PQuantum (https://pquantum.xyz). Everything on this static site may be crawled.
+User-agent: *
+Allow: /
+
+# Guidance for AI agents (llms.txt convention):
+#   https://pquantum.xyz/llms.txt
+#   https://pquantum.xyz/llms-full.txt

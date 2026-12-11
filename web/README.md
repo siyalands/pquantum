@@ -22,6 +22,8 @@ Security, performance and RPC notes, with measurements: `HARDENING.txt`.
 deployment manifests from `contracts/integration/deployments/` (31337 only with `SYNC_LOCAL=1`), the ABIs,
 WOFF2 subsets of the IBM Plex Mono fonts (with `subset-font`) and the licence, the brand marks, the Terminal art generator from `art/terminal/`
 and three small benchmark curves from the miner's test data.
+It also generates `public/llms.txt` and `public/llms-full.txt` (guidance for AI agents, `scripts/llms.mjs`) from the
+manifests and ABIs, checked against `docs/SPEC.md`; any mismatch stops the build.
 
 ## Configuration
 

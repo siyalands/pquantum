@@ -7,6 +7,7 @@
 //   brand/logo/{mark,wordmark,lockup}-on-dark.svg       -> public/brand/
 //   art/terminal/{generator.js,data/*.js}               -> src/generated/pq-terminal.js (ESM wrapper)
 //   miner/testdata/curves.json (two throwaway curves)   -> src/generated/bench-curves.json
+//   manifests + ABIs, checked against docs/SPEC.md       -> public/llms.txt, public/llms-full.txt (scripts/llms.mjs)
 //
 // Run by `npm run dev` and `npm run build`; safe to run any time. A manifest dropped into
 // contracts/integration/deployments/ (for example 1.json for mainnet) is picked up on the next run.
@@ -16,6 +17,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync, exis
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import subsetFont from 'subset-font';
+import { buildLlms } from './llms.mjs';
 
 const web = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = join(web, '..');
@@ -65,6 +67,15 @@ const pubDep = join(web, 'public', 'deployments');
 mkdirSync(pubDep, { recursive: true });
 for (const f of readdirSync(pubDep)) if (!wanted.has(f)) rmSync(join(pubDep, f));
 for (const f of wanted) if (write(join(pubDep, f), readFileSync(out('deployments', f), 'utf8'))) changed.push(`public/deployments/${f}`);
+
+// ---------------------------------------------------------------- agent guide (llms.txt)
+// Generated from the manifests and ABIs above and verified against docs/SPEC.md; throws (fails the build) on drift.
+{
+  const manifests = Object.fromEntries([...wanted].map((f) => [f, JSON.parse(readFileSync(out('deployments', f), 'utf8'))]));
+  const { llms, full } = buildLlms({ web, repo, manifests });
+  if (write(join(web, 'public', 'llms.txt'), llms)) changed.push('public/llms.txt');
+  if (write(join(web, 'public', 'llms-full.txt'), full)) changed.push('public/llms-full.txt');
+}
 
 // ---------------------------------------------------------------- brand
 const pub = join(web, 'public');
