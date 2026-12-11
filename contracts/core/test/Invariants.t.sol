@@ -4,7 +4,7 @@ pragma solidity 0.8.35;
 import {Collection} from "../src/Collection.sol";
 import {ICollection} from "../src/interfaces/ICollection.sol";
 import {Base} from "./utils/Base.sol";
-import {MockHook, MockToken} from "./utils/Mocks.sol";
+import {Holder, MockHook, MockToken} from "./utils/Mocks.sol";
 import {Test} from "forge-std/Test.sol";
 
 /// Random mint / claim / claimMany / transfer / burn / reveal / hook-failure sequences. The handler keeps an
@@ -19,6 +19,8 @@ contract Handler is Test {
 
     Base.Fix[] internal locks;
     address[] public actors;
+    Holder internal immutable picky; // the last actor: a contract that can refuse ETH (SPEC 11.6)
+    uint256 internal immutable payable_; // number of actors that always accept ETH
     uint64 internal freeSerial;
 
     // ---- model (SPEC 11, 12)
@@ -36,7 +38,9 @@ contract Handler is Test {
     // ---- ghosts
     uint256 public gPaid; // all mint payments
     uint256 public gRentIn; // the part of the payments that stayed as rent
-    uint256 public gRentOut; // rent paid by claims and burns
+    uint256 public gRentOut; // rent settled by claims and burns: paid to the owner or credited to it
+    uint256 public gCredited; // the part of gRentOut that was credited (owner refused the ETH)
+    uint256 public gWithdrawn; // credits paid out by withdrawOwed / withdrawOwedTo
     uint256 public gToHook; // the hook's share, pushed or deferred
     uint256 public gRewards; // TOKEN minted by burns
     uint256 public gLastMintBlock;
@@ -52,6 +56,8 @@ contract Handler is Test {
         token = token_;
         real = real_;
         actors = actors_;
+        picky = Holder(payable(actors_[actors_.length - 1]));
+        payable_ = actors_.length - 1;
         startBits = c_.START_BITS();
         (uint32 stored, uint64 last,) = c_.levelState();
         mStored = stored;
@@ -283,6 +289,7 @@ contract Handler is Test {
         address owner = c.ownerOf(id);
         uint256 want = _claimable(id);
         assertEq(c.claimable(id), want, "claimable model");
+        uint256 creditBefore = c.owed(owner);
         vm.prank(owner);
         if (want == 0) {
             vm.expectRevert(ICollection.NothingToClaim.selector);
@@ -291,7 +298,7 @@ contract Handler is Test {
         }
         uint256 before = owner.balance;
         assertEq(c.claim(id), want, "claim amount");
-        assertEq(owner.balance - before, want, "claim payout");
+        _settled(owner, before, creditBefore, want, "claim payout");
         if (!_joined(_epochOf(id))) gOwnEpochRentPaid += want;
         mCursor[id] = mAcc;
         gRentOut += want;
@@ -316,6 +323,7 @@ contract Handler is Test {
         assembly {
             mstore(ids, count)
         }
+        uint256 creditBefore = c.owed(owner);
         vm.prank(owner);
         if (want == 0) {
             vm.expectRevert(ICollection.NothingToClaim.selector);
@@ -324,7 +332,7 @@ contract Handler is Test {
         }
         uint256 before = owner.balance;
         assertEq(c.claimMany(ids), want, "claimMany total");
-        assertEq(owner.balance - before, want, "claimMany payout");
+        _settled(owner, before, creditBefore, want, "claimMany payout");
         for (uint256 i = 0; i < count; ++i) {
             if (_claimable(ids[i]) != 0) mCursor[ids[i]] = mAcc;
         }
@@ -366,11 +374,12 @@ contract Handler is Test {
         uint256 rent = _claimable(id);
         uint256 reward = _reward(id, mMinted);
         uint256 ethBefore = owner.balance;
+        uint256 creditBefore = c.owed(owner);
         uint256 tokenBefore = token.balanceOf(owner);
         vm.prank(owner);
         assertEq(c.burn(id), reward, "burn reward off the curve");
         assertEq(token.balanceOf(owner) - tokenBefore, reward, "TOKEN minted");
-        assertEq(owner.balance - ethBefore, rent, "burn rent");
+        _settled(owner, ethBefore, creditBefore, rent, "burn rent");
         if (!_joined(_epochOf(id)) && rent != 0) gOwnEpochRentPaid += rent;
         if (_joined(_epochOf(id))) mLive -= 1;
         else mBurnedInEpoch[_epochOf(id)] += 1;
@@ -378,6 +387,74 @@ contract Handler is Test {
         mBurnedCount++;
         gRentOut += rent;
         gRewards += reward;
+    }
+
+    /// SPEC 11.6: every wei of `amount` was paid to `who` or credited to it, and credited only when `who`
+    /// refuses ETH. (With `fail_on_revert` a claim or burn that reverts for that reason fails the run.)
+    function _settled(address who, uint256 balanceBefore, uint256 creditBefore, uint256 amount, string memory what)
+        internal
+    {
+        uint256 paid = who.balance - balanceBefore;
+        uint256 credited = c.owed(who) - creditBefore;
+        assertEq(paid + credited, amount, what);
+        if (who == address(picky) && picky.rejecting()) assertEq(credited, amount, "refused rent not credited");
+        else assertEq(paid, amount, what);
+        gCredited += credited;
+    }
+
+    function togglePicky(uint256 seed) public {
+        calls["togglePicky"]++;
+        picky.setRejecting(seed % 2 == 0);
+    }
+
+    /// A credited account takes its credit; the refusing holder first fails to pay itself, then directs the
+    /// credit to an account that accepts ETH. Nobody else can take it.
+    function withdrawOwed(uint256 seed) public {
+        calls["withdrawOwed"]++;
+        address a = seed % 3 == 0 ? _actor(seed >> 8) : address(picky);
+        uint256 amount = c.owed(a);
+        if (amount == 0) {
+            vm.prank(a);
+            vm.expectRevert(ICollection.NothingToClaim.selector);
+            c.withdrawOwed();
+            return;
+        }
+        address stranger = actors[(seed >> 16) % payable_];
+        if (stranger != a) {
+            // a stranger with no credit of its own gets nothing, whatever target it names
+            uint256 own = c.owed(stranger);
+            vm.prank(stranger);
+            if (own == 0) {
+                vm.expectRevert(ICollection.NothingToClaim.selector);
+                c.withdrawOwedTo(stranger);
+            }
+        }
+        uint256 totalBefore = c.totalOwed();
+        if (a == address(picky) && picky.rejecting()) {
+            vm.prank(a);
+            vm.expectRevert(ICollection.TransferFailed.selector);
+            c.withdrawOwed();
+            assertEq(c.owed(a), amount, "a failed withdrawal changed the credit");
+            address to = actors[(seed >> 24) % payable_];
+            uint256 toBefore = to.balance;
+            vm.prank(a);
+            assertEq(c.withdrawOwedTo(to), amount, "withdrawOwedTo amount");
+            assertEq(to.balance - toBefore, amount, "withdrawOwedTo payout");
+        } else {
+            uint256 before = a.balance;
+            vm.prank(a);
+            assertEq(c.withdrawOwed(), amount, "withdrawOwed amount");
+            assertEq(a.balance - before, amount, "withdrawOwed payout");
+        }
+        assertEq(c.owed(a), 0, "credit not cleared");
+        assertEq(totalBefore - c.totalOwed(), amount, "totalOwed");
+        gWithdrawn += amount;
+    }
+
+    function sumOwed() external view returns (uint256 total) {
+        for (uint256 i = 0; i < actors.length; ++i) {
+            total += c.owed(actors[i]);
+        }
     }
 
     function reveal(uint256 seed) public {
@@ -438,6 +515,8 @@ abstract contract InvariantsBase is Base {
         for (uint256 i = 1; i <= 4; ++i) {
             actorList.push(address(uint160(0xA0000 + i)));
         }
+        // a fifth holder that can refuse ETH; it gets tokens by transfer (and by free mints in harness mode)
+        actorList.push(address(new Holder()));
         handler = new Handler(c, hook, token, real, actorList);
         if (real) {
             _loadLocks();
@@ -447,7 +526,7 @@ abstract contract InvariantsBase is Base {
             }
         }
         targetContract(address(handler));
-        bytes4[] memory selectors = new bytes4[](9);
+        bytes4[] memory selectors = new bytes4[](11);
         selectors[0] = Handler.mint.selector;
         selectors[1] = Handler.mintBurst.selector;
         selectors[2] = Handler.claim.selector;
@@ -457,27 +536,45 @@ abstract contract InvariantsBase is Base {
         selectors[6] = Handler.reveal.selector;
         selectors[7] = Handler.toggleHook.selector;
         selectors[8] = Handler.flush.selector;
+        selectors[9] = Handler.togglePicky.selector;
+        selectors[10] = Handler.withdrawOwed.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
 
-    /// SPEC 11.5: ETH held >= rent owed to every living token + the deferred hook share.
+    /// SPEC 11.5 (v1.2): ETH held >= rent owed to every living token + the deferred hook share + the rent
+    /// credited to owners that could not be paid.
     function invariant_solvency() public view {
         uint256 minted = c.totalMinted();
         uint256 owed;
         for (uint256 id = 1; id <= minted; ++id) {
             owed += c.claimable(id);
         }
-        assertGe(address(c).balance, owed + c.hookDue(), "insolvent");
+        assertGe(address(c).balance, owed + c.hookDue() + c.totalOwed(), "insolvent");
         // what was and can still be claimed never exceeds what was paid in as rent
         assertLe(handler.gRentOut() + owed, handler.gRentIn(), "claims exceed rent paid in");
     }
 
     /// Every wei of every payment is in exactly one place.
     function invariant_ethConservation() public view {
-        assertEq(address(c).balance, handler.gRentIn() - handler.gRentOut() + c.hookDue(), "collection balance");
+        assertEq(
+            address(c).balance,
+            handler.gRentIn() - handler.gRentOut() + c.hookDue() + c.totalOwed(),
+            "collection balance"
+        );
         assertEq(hook.received() + c.hookDue(), handler.gToHook(), "hook share");
         assertEq(handler.gRentIn() + handler.gToHook(), handler.gPaid(), "split");
         assertEq(address(hook).balance, hook.received());
+    }
+
+    /// SPEC 11.6: the credit ledger. `totalOwed` is the sum of every account's credit and equals what was
+    /// credited minus what was withdrawn; a credit only ever belongs to an address that held a token.
+    function invariant_creditLedger() public view {
+        assertEq(c.totalOwed(), handler.sumOwed(), "totalOwed != sum of owed()");
+        assertEq(c.totalOwed(), handler.gCredited() - handler.gWithdrawn(), "credited - withdrawn");
+        assertLe(handler.gCredited(), handler.gRentOut(), "credited more than was settled");
+        assertEq(c.owed(address(c)), 0);
+        assertEq(c.owed(address(hook)), 0);
+        assertEq(c.owed(address(handler)), 0);
     }
 
     function invariant_noRentInOwnEpoch() public view {

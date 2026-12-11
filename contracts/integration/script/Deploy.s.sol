@@ -24,8 +24,12 @@ import {Script, console2} from "forge-std/Script.sol";
 ///           PROJECT               address that receives the project share (default: the deployer; on chain id 1
 ///                                 it must be given)
 ///           SWEEPER               testnet variants only: the address that may sweep (default: the deployer)
-///           MINT_START            unix time at which minting opens (default: now + MINT_START_DELAY)
-///           MINT_START_DELAY      seconds, default 3600; used only when MINT_START is not set
+///           MINT_START            unix time at which minting opens. REQUIRED on chain id 1: there is no default
+///                                 there, the script stops without it (SPEC 26.2 asks for at least 24 h after
+///                                 the addresses are published; less than that prints a warning). On the other
+///                                 chains the default is now + MINT_START_DELAY
+///           MINT_START_DELAY      seconds, default 3600; testnets and anvil only, and only when MINT_START is
+///                                 not set
 ///           START_BITS            default 54 (SPEC 3.1)
 ///           LAUNCH_BITS           default 86 (SPEC 3.1)
 ///           RENDERER              address of an already deployed renderer to reuse (optional). It must be the
@@ -39,7 +43,29 @@ import {Script, console2} from "forge-std/Script.sol";
 ///           CONFIRM_MAINNET       must be exactly "PQuantum mainnet" to send anything on chain id 1
 ///
 ///         Run from contracts/integration after `forge build` in contracts/core and contracts/market:
-///           forge script script/Deploy.s.sol --rpc-url <url> [--broadcast]
+///           forge script script/Deploy.s.sol --rpc-url <url> [--broadcast --slow]
+///         and, after a broadcast, ALWAYS (SPEC 27.5; nothing is sent, no key is needed):
+///           forge script script/Deploy.s.sol --sig "verify()" --rpc-url <url>
+///
+///         What the two entry points prove. `run()` simulates the whole procedure locally, runs the checklist
+///         of SPEC 27.5 on that simulation and only then hands the transactions to forge; it cannot see what
+///         the chain did with them. `verify()` reads the manifest `deployments/<chain id>.json`, re-reads every
+///         deployed contract from the chain and runs the same checklist against chain state, plus the address
+///         derivations (`Deployer._verifyDeployed`); it writes `deployments/<chain id>.verified.json`. Publish
+///         the addresses only after `verify()` has passed.
+///
+///         FAILURE MODE: the hook's CREATE2 transaction can be front-run (SPEC 27.4). Transaction 4 is
+///         `salt ++ initCode` sent to the public CREATE2 factory; anyone who sees it in the mempool can send the
+///         same bytes first. The result is the IDENTICAL hook at the planned address (same code, same
+///         immutables: the address commits to both), so nothing can be stolen or re-wired. But the deployer's
+///         own transaction then hits a CREATE2 collision: it reverts and burns its whole gas limit, forge stops,
+///         and a re-run of `run()` refuses to continue ("plan: the hook address already has code"). It FAILS
+///         CLOSED: no Token and no Collection are deployed against a hook this script did not create. To
+///         recover, run `run()` again with PRIMES and RENDERER set to the addresses already deployed: the
+///         deployer's nonce has moved, so the plan has new Token / Collection addresses, a new init code, a new
+///         salt and a new hook address; the front-run hook stays behind, inert for ever (its COLLECTION has no
+///         code, so `openPool()` can never succeed and ETH sent to it is lost to the sender only). To avoid
+///         it, send the mainnet deployment through a private transaction endpoint and keep `--slow`.
 contract Deploy is Script, Deployer {
     function run() external returns (Deployment memory d) {
         bool dryRun = vm.envOr("DRY_RUN", false);
@@ -61,7 +87,16 @@ contract Deploy is Script, Deployer {
         cfg.sweeper = cfg.testnet ? vm.envOr("SWEEPER", deployer) : address(0);
         cfg.startBits = uint16(vm.envOr("START_BITS", uint256(54)));
         cfg.launchBits = uint16(vm.envOr("LAUNCH_BITS", uint256(86)));
-        cfg.mintStart = uint64(vm.envOr("MINT_START", block.timestamp + vm.envOr("MINT_START_DELAY", uint256(3600))));
+        if (chain == CHAIN_MAINNET) {
+            // No default on mainnet: a silent "now + 1 h" would be wrong for a launch and, if the broadcast is
+            // delayed past it, the Collection constructor reverts after Hook and Token have been paid for.
+            require(vm.envExists("MINT_START"), "chain id 1: MINT_START must be set explicitly (unix time)");
+            require(!vm.envExists("MINT_START_DELAY"), "chain id 1: MINT_START_DELAY is not accepted, set MINT_START");
+            cfg.mintStart = uint64(vm.envUint("MINT_START"));
+        } else {
+            cfg.mintStart =
+                uint64(vm.envOr("MINT_START", block.timestamp + vm.envOr("MINT_START_DELAY", uint256(3600))));
+        }
         cfg.primes = vm.envOr("PRIMES", address(0));
         cfg.renderer = vm.envOr("RENDERER", address(0));
         cfg.placeholderRenderer = vm.envOr("PLACEHOLDER_RENDERER", false);
@@ -111,15 +146,31 @@ contract Deploy is Script, Deployer {
         console2.log("hook salt         ", uint256(p.salt));
         console2.log("predicted token   ", p.token);
         console2.log("predicted collection", p.collection);
+        console2.log("MINT_START        ", cfg.mintStart);
+        if (cfg.mintStart < block.timestamp + 24 hours) {
+            console2.log(
+                chain == CHAIN_MAINNET
+                    ? "WARNING            MINT_START is less than 24 h away (SPEC 26.2 asks for at least 24 h after publication)"
+                    : "note               MINT_START is less than 24 h away (fine on a testnet)"
+            );
+        }
+        if (!dryRun) {
+            console2.log("NOTE (SPEC 27.4)   the hook is created through the public CREATE2 factory. If somebody sends the");
+            console2.log("                   same bytes first, the identical hook appears at the predicted address, this");
+            console2.log("                   run's hook transaction reverts using its whole gas limit and the run stops.");
+            console2.log("                   It fails closed: nothing is wired to a hook this script did not create. Re-run");
+            console2.log("                   with PRIMES and RENDERER set to the deployed ones (new nonces, new salt, new");
+            console2.log("                   hook address). On mainnet use a private transaction endpoint and --slow.");
+        }
 
         d = _execute(cfg, p);
 
         if (dryRun) vm.stopPrank();
         else vm.stopBroadcast();
 
-        // SPEC 27.5; a failure here reverts the script before anything is sent
+        // SPEC 27.5 on the simulation; a failure here reverts the script before anything is sent
         _checklist(cfg, d);
-        console2.log("checklist 27.5     passed");
+        console2.log("checklist 27.5     passed on the local simulation");
         console2.log("Primes            ", d.primes);
         console2.log("Renderer          ", d.renderer);
         console2.log("  kind            ", d.rendererIsPlaceholder ? "PlaceholderRenderer" : "Renderer");
@@ -130,6 +181,84 @@ contract Deploy is Script, Deployer {
         console2.log("Collection        ", d.collection);
 
         _writeManifest(cfg, d, dryRun);
+        if (!dryRun) {
+            console2.log("NEXT               after the broadcast has finished, verify the deployment against the chain:");
+            console2.log("                     forge script script/Deploy.s.sol --sig \"verify()\" --rpc-url <url>");
+            console2.log("                   Do not publish the addresses before it prints that the checklist passed.");
+        }
+    }
+
+    /// @notice The post-broadcast verification of SPEC 27.5: reads `deployments/<chain id>.json`, re-reads the
+    ///         deployed contracts from the chain behind `--rpc-url` and runs the checklist against chain state
+    ///         (`Deployer._verifyDeployed`). Sends nothing and needs no key; do not pass `--broadcast`. Reverts
+    ///         with the failing point; on success writes `deployments/<chain id>.verified.json`.
+    function verify() external returns (Deployment memory d) {
+        uint256 chain = block.chainid;
+        require(chain == CHAIN_MAINNET || chain == CHAIN_SEPOLIA || chain == CHAIN_ANVIL, "unsupported chain id");
+        string memory path = string.concat("deployments/", vm.toString(chain), ".json");
+        Config memory cfg;
+        (cfg, d) = _readManifest(vm.readFile(path));
+        require(cfg.testnet == (chain != CHAIN_MAINNET), "manifest: variant does not fit the chain id");
+
+        console2.log("chain id          ", chain);
+        console2.log("manifest          ", path);
+        console2.log("block             ", block.number);
+        console2.log("Hook              ", d.hook);
+        console2.log("Token             ", d.token);
+        console2.log("Collection        ", d.collection);
+        _verifyDeployed(cfg, d);
+        console2.log("checklist 27.5     passed against chain state");
+        if (block.timestamp >= cfg.mintStart) {
+            console2.log("note               MINT_START has passed: the 'nothing minted yet' checks and point 9 were skipped");
+        }
+
+        string memory v = "verified";
+        vm.serializeUint(v, "chainId", chain);
+        vm.serializeUint(v, "verifiedAtBlock", block.number);
+        vm.serializeUint(v, "verifiedAtTimestamp", block.timestamp);
+        vm.serializeBool(v, "beforeMintStart", block.timestamp < cfg.mintStart);
+        vm.serializeAddress(v, "hook", d.hook);
+        vm.serializeAddress(v, "token", d.token);
+        vm.serializeAddress(v, "collection", d.collection);
+        vm.serializeBytes32(v, "hookRuntimeCodeHash", d.hook.codehash);
+        vm.serializeBytes32(v, "tokenRuntimeCodeHash", d.token.codehash);
+        vm.serializeBytes32(v, "collectionRuntimeCodeHash", d.collection.codehash);
+        string memory out = vm.serializeString(v, "checklist", "SPEC 27.5 passed against chain state");
+        string memory verifiedPath = string.concat("deployments/", vm.toString(chain), ".verified.json");
+        vm.writeJson(out, verifiedPath);
+        console2.log("written           ", verifiedPath);
+    }
+
+    /// @dev The configuration and the deployment as the manifest of `run()` recorded them.
+    function _readManifest(string memory json) internal view returns (Config memory cfg, Deployment memory d) {
+        require(vm.parseJsonUint(json, ".chainId") == block.chainid, "manifest: written for another chain id");
+        require(!vm.parseJsonBool(json, ".dryRun"), "manifest: this is a dry run");
+        cfg.testnet = vm.parseJsonBool(json, ".testnetVariants");
+        cfg.poolManager = vm.parseJsonAddress(json, ".addresses.poolManager");
+        cfg.weth = vm.parseJsonAddress(json, ".addresses.weth");
+        cfg.project = vm.parseJsonAddress(json, ".addresses.project");
+        cfg.sweeper = vm.parseJsonAddress(json, ".addresses.sweeper");
+        cfg.startBits = uint16(vm.parseJsonUint(json, ".constants.startBits"));
+        cfg.launchBits = uint16(vm.parseJsonUint(json, ".constants.launchBits"));
+        cfg.mintStart = uint64(vm.parseJsonUint(json, ".constants.mintStart"));
+        cfg.placeholderRenderer = vm.parseJsonBool(json, ".renderer.placeholder");
+        cfg.standIns = block.chainid == CHAIN_ANVIL;
+
+        d.deployer = vm.parseJsonAddress(json, ".addresses.deployer");
+        d.firstNonce = vm.parseJsonUint(json, ".firstNonce");
+        d.blockNumber = vm.parseJsonUint(json, ".fromBlock");
+        d.primes = vm.parseJsonAddress(json, ".addresses.primes");
+        d.renderer = vm.parseJsonAddress(json, ".addresses.renderer");
+        d.hook = vm.parseJsonAddress(json, ".addresses.hook");
+        d.token = vm.parseJsonAddress(json, ".addresses.token");
+        d.collection = vm.parseJsonAddress(json, ".addresses.collection");
+        d.hookSalt = vm.parseJsonBytes32(json, ".hashes.hookSalt");
+        d.hookInitCodeHash = vm.parseJsonBytes32(json, ".hashes.hookInitCodeHash");
+        d.hookCreationCodeHash = vm.parseJsonBytes32(json, ".hashes.hookCreationCodeHash");
+        d.tokenCreationCodeHash = vm.parseJsonBytes32(json, ".hashes.tokenCreationCodeHash");
+        d.collectionCreationCodeHash = vm.parseJsonBytes32(json, ".hashes.collectionCreationCodeHash");
+        d.rendererIsPlaceholder = cfg.placeholderRenderer;
+        d.rendererVectorsChecked = vm.parseJsonUint(json, ".renderer.referenceVectorsChecked");
     }
 
     function _writeManifest(Config memory cfg, Deployment memory d, bool dryRun) internal {
@@ -179,7 +308,6 @@ contract Deploy is Script, Deployer {
         vm.serializeUint(c, "decayWindowSeconds", hook.DECAY_WINDOW());
         vm.serializeUint(c, "priceLimitBps", hook.SHIFT_BPS());
         vm.serializeUint(c, "capDivisor", hook.CAP_DIVISOR());
-        vm.serializeUint(c, "openGasFloor", hook.OPEN_GAS_FLOOR());
         vm.serializeUint(c, "projectBps", hook.PROJECT_BPS());
         vm.serializeUint(c, "royaltyBps", 500);
         string memory constants = vm.serializeUint(c, "hookFlags", uint256(hook.HOOK_FLAGS()));

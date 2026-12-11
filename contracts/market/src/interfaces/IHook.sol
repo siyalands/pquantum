@@ -57,7 +57,6 @@ interface IHook is IHooks, IUnlockCallback {
     function PROJECT() external view returns (address);
     function LAUNCH_PRICE() external view returns (uint256);
     function TRADING_OPENS_AT() external view returns (uint256);
-    function OPEN_GAS_FLOOR() external view returns (uint256);
     function CAP_DIVISOR() external view returns (uint256);
     function INIT_SQRT_PRICE_X96() external view returns (uint160);
 

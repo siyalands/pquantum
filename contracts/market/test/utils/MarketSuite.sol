@@ -39,7 +39,6 @@ abstract contract MarketSuite is MarketFixture {
         assertEq(hook.WETH(), weth);
         assertEq(hook.PROJECT(), project);
         assertEq(hook.CAP_DIVISOR(), 125);
-        assertEq(hook.OPEN_GAS_FLOOR(), 500_000);
         assertEq(hook.capNow(), 0, "no cap while there is no pool");
         assertEq(hook.launchLiquidity(), 0);
         assertEq(hook.LAUNCH_PRICE(), 0.000005 ether);
@@ -434,55 +433,78 @@ abstract contract MarketSuite is MarketFixture {
         hook.openPool();
     }
 
-    function test_open_lazilyFromCollectionPush() public {
+    /// @dev SPEC 15.2 / 15.3 (v1.2): no transfer opens the pool. The threshold mint's push and every push
+    ///      after it, until `openPool()` runs, are split like any push before the gate.
+    function test_open_pushNeverOpensThePool() public {
         collection.pushEth{value: 4 ether}();
         assertFalse(hook.launched());
         // The threshold mint: the collection has already counted it when it pushes the hook's share.
         collection.setTotalMinted(GATE);
         assertTrue(collection.pushEth{value: 4 ether}());
-        assertTrue(hook.launched(), "opened inside the collection's push");
-        assertEq(
-            token.launchSupply(),
-            6 ether * 1e18 / hook.LAUNCH_PRICE(),
-            "the threshold mint's ETH is part of the reserve"
-        );
+        assertFalse(hook.launched(), "the collection's push does not open the pool");
+        assertEq(_sqrtPrice(), 0, "no pool");
+        assertEq(token.totalSupply(), 0);
+        assertEq(hook.launchReserve(), 6 ether, "the threshold mint's ETH is part of the reserve");
+        assertEq(hook.projectDue(), 2 ether);
+        assertEq(hook.queue(), 0, "no buyback queue before the pool exists");
+        _assertAccounting();
+
+        // Several more mints land between the gate and the opening: same 25 / 75 split, into the reserve.
+        for (uint256 i = 1; i <= 5; i++) {
+            collection.setTotalMinted(GATE + i);
+            _nextBlock();
+            assertTrue(collection.pushEth{value: 0.4 ether}());
+            assertFalse(hook.launched());
+            assertEq(hook.launchReserve(), 6 ether + i * 0.3 ether);
+            assertEq(hook.projectDue(), 2 ether + i * 0.1 ether);
+            assertEq(hook.queue(), 0);
+            _assertAccounting();
+        }
+
+        // The opening uses the whole reserve of that moment: T = reserve / LAUNCH_PRICE.
+        vm.prank(bob);
+        hook.openPool();
+        assertTrue(hook.launched());
+        assertEq(token.launchSupply(), 7.5 ether * 1e18 / hook.LAUNCH_PRICE(), "T = whole reserve / LAUNCH_PRICE");
         assertEq(_sqrtPrice(), REFERENCE_SQRT_PRICE);
+        assertEq(hook.launchReserve(), 0);
+        assertEq(hook.queue() + hook.launchEthUsed(), 7.5 ether);
+        assertEq(hook.projectDue(), 2.5 ether, "the project share is untouched by the opening");
         _assertAccounting();
 
         // Later pushes follow the normal split into project share and buyback queue.
         uint256 q = hook.queue();
         collection.pushEth{value: 1 ether}();
         assertEq(hook.queue(), q + 0.75 ether);
-        assertEq(hook.projectDue(), 2.25 ether);
+        assertEq(hook.projectDue(), 2.75 ether);
     }
 
-    function test_open_lazyAttemptNeverBlocksThePush() public {
-        // gate not reached
+    /// @dev `receive()` is accounting only: it makes no call to the collection (a broken collection view
+    ///      changes nothing) and, at every gas limit, the push either fails as a whole or accounts the ETH
+    ///      and leaves the pool closed.
+    function test_open_pushIsAccountingOnlyAtAnyGas() public {
         assertTrue(collection.pushEth{value: 1 ether}());
-        // collection views broken
         collection.setBroken(true);
         assertTrue(collection.pushEth{value: 1 ether}());
         assertFalse(hook.launched());
         assertEq(hook.launchReserve(), 1.5 ether);
-        // starved of gas: the push still succeeds or fails as a whole, and never leaves a half-open pool
         collection.setBroken(false);
         collection.setTotalMinted(GATE);
-        for (uint256 g = 30_000; g < 700_000; g += 10_000) {
-            if (hook.launched()) break;
+        uint256 accounted;
+        for (uint256 g = 30_000; g <= 2_000_000; g += 10_000) {
             uint256 reserveBefore = hook.launchReserve();
-            uint256 gasBefore = gasleft();
-            (bool ok,) = address(collection).call{value: 0.01 ether, gas: g}(abi.encodeCall(collection.pushEth, ()));
-            uint256 used = gasBefore - gasleft();
-            if (!hook.launched()) {
-                assertEq(_sqrtPrice(), 0, "no pool unless fully opened");
-                if (!ok) assertEq(hook.launchReserve(), reserveBefore);
-                // The gas floor: an opening that cannot succeed is not started, so nothing is burned on it.
-                assertLt(used, 100_000, "no gas burned on an attempt that cannot succeed");
-                assertLt(g, 520_000, "with the floor's gas in receive() the pool does open");
-            }
+            (bool ok, bytes memory ret) =
+                address(collection).call{value: 0.01 ether, gas: g}(abi.encodeCall(collection.pushEth, ()));
+            bool pushed = ok && abi.decode(ret, (bool));
+            assertFalse(hook.launched(), "no gas limit opens the pool");
+            assertEq(_sqrtPrice(), 0, "no pool");
+            assertEq(hook.launchReserve(), reserveBefore + (pushed ? 0.0075 ether : 0));
+            if (pushed) accounted++;
             _assertAccounting();
         }
-        assertTrue(hook.launched(), "opens once enough gas is supplied");
+        assertGt(accounted, 190, "the push succeeds from a small gas limit on");
+        hook.openPool();
+        assertTrue(hook.launched(), "openPool() opens it");
     }
 
     function _pushWithGas(uint256 value, uint256 gasLimit) internal returns (uint256 used) {
@@ -492,45 +514,81 @@ abstract contract MarketSuite is MarketFixture {
         assertTrue(ok, "push failed");
     }
 
-    function test_open_lazySkippedBelowTheGasFloor() public {
+    /// @dev The cost of a push depends neither on the gas it is given nor on the gate: there is no
+    ///      gas-dependent branch left in `receive()`.
+    function test_open_pushGasIndependentOfGateAndGasLimit() public {
         collection.pushEth{value: 4 ether}();
-        // An ordinary push before the gate, with less than the floor: accounting only.
         uint256 ordinary = _pushWithGas(0.01 ether, 300_000);
-        // The same push with plenty of gas makes the attempt, which fails at the gate check (a few thousand gas).
-        uint256 attempted = _pushWithGas(0.01 ether, 2_000_000);
-        assertGt(attempted, ordinary + 2_000, "above the floor the attempt is made");
-        assertLt(attempted, ordinary + 12_000, "and it is cheap when the gate is not reached");
+        uint256 plenty = _pushWithGas(0.01 ether, 5_000_000);
+        assertApproxEqAbs(plenty, ordinary, 300, "same cost with any amount of gas");
 
-        // Gate reached, but receive() is left with less than OPEN_GAS_FLOOR: no attempt, the push costs what
-        // any push costs, and the pool stays closed.
         collection.setTotalMinted(GATE);
-        uint256 starved = _pushWithGas(0.01 ether, 480_000);
-        assertFalse(hook.launched(), "below the floor nothing is attempted");
-        assertApproxEqAbs(starved, ordinary, 300, "no gas spent on the opening");
+        uint256 atGate = _pushWithGas(0.01 ether, 480_000);
+        uint256 atGatePlenty = _pushWithGas(0.01 ether, 5_000_000);
+        assertApproxEqAbs(atGate, ordinary, 300, "same cost once the gate is reached");
+        assertApproxEqAbs(atGatePlenty, ordinary, 300, "and no opening is attempted with plenty of gas");
+        assertLt(ordinary, 60_000, "accounting only");
+        assertFalse(hook.launched());
         assertEq(_sqrtPrice(), 0);
-        assertEq(hook.launchReserve(), 3 ether + 3 * 0.0075 ether);
+        assertEq(hook.launchReserve(), 3 ether + 4 * 0.0075 ether);
 
-        // With the floor's worth of gas left in receive() the pool opens inside the push.
-        uint256 opening = _pushWithGas(0.01 ether, 540_000);
-        assertTrue(hook.launched(), "above the floor the pool opens");
-        assertLt(opening, 480_000, "the opening fits under the floor with the 63/64 rule applied");
+        hook.openPool();
         assertEq(token.launchSupply(), (3 ether + 4 * 0.0075 ether) * 1e18 / hook.LAUNCH_PRICE());
         _assertAccounting();
     }
 
-    function test_open_explicitCallIgnoresTheGasFloor() public {
-        // The floor guards the lazy attempt only: openPool() itself runs with whatever gas it is given.
+    /// @dev `openPool()` has no gas rule of its own: it runs with whatever gas it is given and reverts as a
+    ///      whole if that is not enough.
+    function test_open_explicitCallAllOrNothingInGas() public {
         collection.pushEth{value: 8 ether}();
         collection.setTotalMinted(GATE);
-        uint256 gasBefore = gasleft();
-        hook.openPool{gas: 450_000}();
-        uint256 used = gasBefore - gasleft();
-        assertTrue(hook.launched());
-        // What the floor has to cover: the self-call gets 63/64 of at least OPEN_GAS_FLOOR.
-        assertLt(used + 30_000, hook.OPEN_GAS_FLOOR() * 63 / 64, "margin between the opening's cost and the floor");
+        for (uint256 g = 50_000; g <= 600_000; g += 25_000) {
+            try hook.openPool{gas: g}() {
+                break;
+            } catch {
+                assertFalse(hook.launched());
+                assertEq(_sqrtPrice(), 0, "a failed opening leaves no pool");
+                assertEq(hook.launchReserve(), 6 ether);
+                _assertAccounting();
+            }
+        }
+        assertTrue(hook.launched(), "opens with enough gas");
+        assertEq(token.launchSupply(), 6 ether * 1e18 / hook.LAUNCH_PRICE());
+        _assertAccounting();
     }
 
-    function test_open_onlyCollectionPushTriggersLazily() public {
+    /// @dev Mints of any size and number between the gate and the opening: the opening always uses the whole
+    ///      reserve, T = reserve / LAUNCH_PRICE, and the project share is exactly 25 % of every push.
+    function testFuzz_open_pushesBetweenGateAndOpening(uint256 seed, uint8 count) public {
+        uint256 n = bound(count, 0, 12);
+        uint256 reserve;
+        uint256 projectShare;
+        collection.setTotalMinted(GATE - 1);
+        for (uint256 i = 0; i <= n + 1; i++) {
+            // the first push is before the gate, the second is the threshold mint, the rest come after it
+            uint256 amount = bound(uint256(keccak256(abi.encode(seed, i))), 1e9, 3 ether);
+            if (i == 1) collection.setTotalMinted(GATE);
+            if (i > 1) collection.setTotalMinted(GATE + i - 1);
+            assertTrue(collection.pushEth{value: amount}());
+            uint256 share = amount * 2500 / BPS;
+            projectShare += share;
+            reserve += amount - share;
+            assertFalse(hook.launched());
+            assertEq(hook.launchReserve(), reserve);
+            assertEq(hook.projectDue(), projectShare);
+            _nextBlock();
+        }
+        hook.openPool();
+        assertEq(token.launchSupply(), reserve * 1e18 / hook.LAUNCH_PRICE(), "T = reserve / LAUNCH_PRICE");
+        assertEq(_sqrtPrice(), REFERENCE_SQRT_PRICE);
+        assertEq(hook.queue() + hook.launchEthUsed(), reserve, "the whole reserve: liquidity plus dust");
+        assertLt(hook.queue(), 1e6 + reserve / 1e12, "dust only");
+        assertEq(hook.projectDue(), projectShare);
+        assertEq(token.balanceOf(address(hook)), 0);
+        _assertAccounting();
+    }
+
+    function test_open_noTransferOpensThePool() public {
         collection.pushEth{value: 8 ether}();
         collection.setTotalMinted(GATE);
         vm.prank(alice);
@@ -551,6 +609,8 @@ abstract contract MarketSuite is MarketFixture {
         hook.openPool();
         // still openable once ETH arrives
         collection.pushEth{value: 1 ether}();
+        assertFalse(hook.launched(), "the push itself opens nothing");
+        hook.openPool();
         assertTrue(hook.launched());
     }
 
@@ -1806,8 +1866,6 @@ abstract contract MarketSuite is MarketFixture {
         GasMeter meter = new GasMeter();
         uint256 used = meter.measure(address(hook), 0, abi.encodeCall(IHook.openPool, ()));
         emit log_named_uint("gas | openPool()                 ", used);
-        // OPEN_GAS_FLOOR must cover it after the 63/64 rule of the self-call in receive().
-        assertLt(used + 30_000, hook.OPEN_GAS_FLOOR() * 63 / 64);
     }
 
     function _meter(GasMeter meter, string memory name, uint256 value, IPoolManager.SwapParams memory p) internal {

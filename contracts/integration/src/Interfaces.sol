@@ -72,6 +72,10 @@ interface ICollectionLike {
     function liveEligible() external view returns (uint256);
     function hookDue() external view returns (uint256);
     function flushToHook() external;
+    function owed(address account) external view returns (uint256);
+    function totalOwed() external view returns (uint256);
+    function withdrawOwed() external returns (uint256 amount);
+    function withdrawOwedTo(address to) external returns (uint256 amount);
 
     function PRIMES() external view returns (address);
     function RENDERER() external view returns (address);
@@ -90,6 +94,7 @@ interface ICollectionLike {
     function balanceOf(address owner) external view returns (uint256);
     function transferFrom(address from, address to, uint256 tokenId) external payable;
     function safeTransferFrom(address from, address to, uint256 tokenId) external payable;
+    function safeTransferFrom(address from, address to, uint256 tokenId, bytes calldata data) external payable;
     function approve(address to, uint256 tokenId) external payable;
     function royaltyInfo(uint256 tokenId, uint256 salePrice) external view returns (address receiver, uint256 amount);
     function supportsInterface(bytes4 interfaceId) external view returns (bool);
@@ -115,6 +120,8 @@ interface ICollectionLike {
     event Burned(uint256 indexed tokenId, address indexed owner, uint256 reward, uint256 rent);
     event HookFunded(uint256 amount);
     event HookDeferred(uint256 amount);
+    event RentDeferred(address indexed to, uint256 amount);
+    event OwedWithdrawn(address indexed account, address indexed to, uint256 amount);
     event Swept(address indexed to, uint256 amount);
 
     error NotStarted();
@@ -127,6 +134,7 @@ interface ICollectionLike {
     error NothingToClaim();
     error NoNextMintYet();
     error TooFresh();
+    error TransferFailed();
     error BadDeployment();
     error MainnetForbidden();
     error NotSweeper();
@@ -207,7 +215,6 @@ interface IHookLike {
     function PROJECT() external view returns (address);
     function LAUNCH_PRICE() external view returns (uint256);
     function TRADING_OPENS_AT() external view returns (uint256);
-    function OPEN_GAS_FLOOR() external view returns (uint256);
     function CAP_DIVISOR() external view returns (uint256);
     function INIT_SQRT_PRICE_X96() external view returns (uint160);
     function FEE_BPS() external view returns (uint256);

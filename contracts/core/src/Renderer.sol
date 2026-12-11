@@ -165,11 +165,17 @@ contract Renderer is IRenderer {
     // ------------------------------------------------------------------------------------------ traits
 
     /// @dev Value index of every slot after the clash rules (all zero while the token is sealed), then the
-    /// seed state.
+    /// seed state. A fallback seed draws nothing (SPEC 13.5, 16.3): it is a function of the commit alone, known
+    /// to the miner before the mint, so every slot keeps its base value (index 0: Slate, Bits, Bare, None,
+    /// Normal, Block, "$") and only the hex dump and the readout show the seed.
     function _traits(bool revealed, bool fallbackSeed, bytes32 seed) internal pure returns (uint256[8] memory t) {
         unchecked {
             if (!revealed) return t;
-            t[SEED_STATE] = fallbackSeed ? 1 : 2;
+            if (fallbackSeed) {
+                t[SEED_STATE] = 1;
+                return t;
+            }
+            t[SEED_STATE] = 2;
             uint256 s = uint256(seed);
             // The odd multipliers are bijections on 16 / 8 bits: every draw stays exactly uniform.
             uint256 draw = ((s >> 240) * 40503) & 0xffff;

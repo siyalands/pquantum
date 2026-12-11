@@ -79,11 +79,20 @@ contract Handler is Test {
         amount = bound(amount, 0, 3 ether);
         // The collection's counter only grows; around the gate it sometimes crosses it.
         if (!hook.launched() && mintedCount % 4 == 0) collection.setTotalMinted(1016);
-        uint256 supplyBefore = token.totalSupply();
-        uint256 strayBefore = token.balanceOf(address(hook));
         bool wasOpen = hook.launched();
+        uint256 supplyBefore = token.totalSupply();
+        uint256 reserveBefore = hook.launchReserve();
+        uint256 dueBefore = hook.projectDue();
         collection.pushEth{value: amount}();
-        if (!wasOpen && hook.launched()) _afterOpen(supplyBefore, strayBefore);
+        // v1.2: a push never opens the pool, also not once the gate is reached; until openPool() runs the
+        // ETH keeps going 25 % to the project share and 75 % to the launch reserve.
+        if (!wasOpen) {
+            if (hook.launched()) _flag("a push opened the pool");
+            if (token.totalSupply() != supplyBefore) _flag("a push minted TOKEN");
+            uint256 share = amount * 2500 / 10_000;
+            if (hook.projectDue() != dueBefore + share) _flag("project share of a pre-opening push");
+            if (hook.launchReserve() != reserveBefore + amount - share) _flag("reserve share of a pre-opening push");
+        }
     }
 
     function openPool() external {
@@ -91,8 +100,11 @@ contract Handler is Test {
         collection.setTotalMinted(1016);
         uint256 supplyBefore = token.totalSupply();
         uint256 strayBefore = token.balanceOf(address(hook));
+        uint256 reserve = hook.launchReserve();
         try hook.openPool() {
             _afterOpen(supplyBefore, strayBefore);
+            if (token.launchSupply() != reserve * 1e18 / hook.LAUNCH_PRICE()) _flag("T != reserve / LAUNCH_PRICE");
+            if (hook.queue() + hook.launchEthUsed() != reserve) _flag("the opening did not use the whole reserve");
         } catch {}
     }
 

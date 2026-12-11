@@ -200,23 +200,58 @@ contract RentTest is Base {
         assertEq(_owner(2).balance - b2, 4 * RENT_STEP);
     }
 
-    function test_claim_transferFailedRevertsWholeCall() public {
+    /// SPEC 11.6 (v1.2): a failed rent payment is credited to the owner instead of reverting the call.
+    function test_claim_ownerRefusingEthIsCredited() public {
         _mintMany(12);
         Holder holder = new Holder();
         vm.prank(_owner(1));
         c.transferFrom(_owner(1), address(holder), 1);
+        vm.prank(_owner(2));
+        c.transferFrom(_owner(2), address(holder), 2);
         holder.setRejecting(true);
-        uint256 owed = c.claimable(1);
-        vm.expectRevert(ICollection.TransferFailed.selector);
+        uint256 rent1 = c.claimable(1);
+        uint256 rent2 = c.claimable(2);
+        uint256 balance = address(c).balance;
+
+        vm.expectEmit(address(c));
+        emit ICollection.RentClaimed(1, address(holder), rent1);
+        vm.expectEmit(address(c));
+        emit ICollection.RentDeferred(address(holder), rent1);
+        bytes memory ret = holder.exec(address(c), abi.encodeCall(ICollection.claim, (1)));
+        assertEq(abi.decode(ret, (uint256)), rent1);
+        assertEq(c.claimable(1), 0, "the rent left the token");
+        assertEq(c.owed(address(holder)), rent1);
+
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = 1; // nothing left: skipped
+        ids[1] = 2;
+        ret = holder.exec(address(c), abi.encodeCall(ICollection.claimMany, (ids)));
+        assertEq(abi.decode(ret, (uint256)), rent2);
+        assertEq(c.owed(address(holder)), rent1 + rent2, "credits add up");
+        assertEq(c.totalOwed(), rent1 + rent2);
+        assertEq(address(c).balance, balance);
+        assertEq(address(holder).balance, 0);
+
+        // a second claim finds nothing: the credit is not claimable rent any more
+        vm.expectRevert(ICollection.NothingToClaim.selector);
         holder.exec(address(c), abi.encodeCall(ICollection.claim, (1)));
-        uint256[] memory ids = new uint256[](1);
-        ids[0] = 1;
-        vm.expectRevert(ICollection.TransferFailed.selector);
-        holder.exec(address(c), abi.encodeCall(ICollection.claimMany, (ids)));
-        assertEq(c.claimable(1), owed);
+
+        // the credit belongs to the address, not to the token: it stays when the token moves
+        holder.exec(
+            address(c), abi.encodeWithSignature("transferFrom(address,address,uint256)", address(holder), _owner(3), 1)
+        );
+        assertEq(c.owed(address(holder)), rent1 + rent2);
+        assertEq(c.owed(_owner(3)), 0);
+
         holder.setRejecting(false);
-        holder.exec(address(c), abi.encodeCall(ICollection.claim, (1)));
-        assertEq(address(holder).balance, owed);
+        vm.expectEmit(address(c));
+        emit ICollection.OwedWithdrawn(address(holder), address(holder), rent1 + rent2);
+        ret = holder.exec(address(c), abi.encodeCall(ICollection.withdrawOwed, ()));
+        assertEq(abi.decode(ret, (uint256)), rent1 + rent2);
+        assertEq(address(holder).balance, rent1 + rent2);
+        assertEq(c.owed(address(holder)), 0);
+        assertEq(c.totalOwed(), 0);
+        assertEq(address(c).balance, balance - rent1 - rent2);
     }
 
     /// The owner is paid after the cursor moved; re-entering any guarded function fails.

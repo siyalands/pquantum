@@ -1,0 +1,359 @@
+PQuantum - SECURITY REVIEW: MARKET SIDE AND DEPLOYMENT
+=====================================================
+Date: 2026-12-11/12.  Reviewer: independent (fresh eyes; did not write any of the code).
+Scope:  contracts/market/src   Token.sol, Hook.sol, interfaces/, utils/HookMiner.sol, testnet/TestnetHook.sol
+        contracts/market/script MineSalt.s.sol
+        contracts/integration   src/Deployer.sol, src/Sweep.sol, script/Deploy.s.sol, script/Sweep.s.sol
+        the hook's side of the Collection <-> Hook boundary (contracts/core is another reviewer's)
+Against: docs/SPEC.md v1.1, docs/SPEC_CHANGES.txt, docs/INTEGRATION_REPORT.txt
+Nothing in src/ or in the existing tests was changed. Nothing was committed, deployed or sent. .env was not
+read. Outside services used: public documentation pages and read-only public RPC (mainnet fork reads;
+eth_simulateV1 / eth_estimateGas on Sepolia against the project's public testnet addresses).
+
+RESULT IN ONE PARAGRAPH
+No way was found to steal or permanently lock the ETH or PQ the hook holds, to initialise or skew the pool
+before the hook does, to add or remove liquidity, to mint extra PQ, or to leave PoolManager deltas unsettled.
+The fee accounting is exact for all four swap shapes, also through Uniswap's deployed Universal Router and
+V4Quoter. One constant is wrong for the gas rules that are already live on Sepolia and are scheduled for
+mainnet (OPEN_GAS_FLOOR), and it must be changed before an immutable deployment. The rest is low-severity
+deployment hygiene and documented, accepted design risk.
+
+Count: critical 0 - high 0 - medium 1 - low 4 - info 10.
+
+
+=====================================================================================================
+1. FINDINGS
+=====================================================================================================
+
+-----------------------------------------------------------------------------------------------------
+M-1  MEDIUM   OPEN_GAS_FLOOR (500 000) is a third of what the pool opening costs under Glamsterdam gas
+              rules: the lazy opening becomes a gas-burning trap exactly where the miner aims
+-----------------------------------------------------------------------------------------------------
+Where:  contracts/market/src/Hook.sol:79 (constant), :254-260 (receive), SPEC 3.3 / 15.3 / 20.1 / A27,
+        web/src/lib/math.ts:177 (mintGasLimit: estimate x 1.5, + 600 000 near the gate)
+
+What:   receive() starts `try this.openPool()` whenever the collection pushes ETH, the pool is closed and
+        gasleft() >= 500 000. The floor was sized for openPool() = 358-393k gas. Under EIP-8037 / EIP-8038
+        (live on Sepolia since 2026-10-06; see section 4) every new storage slot costs 97 920 gas instead
+        of 20 000, and openPool() creates about a dozen. Measured on live Sepolia with eth_simulateV1 on
+        the project's own deployment (state overrides: collection answers totalMinted() = 1016, hook holds
+        the SPEC's gate reserve of 1.536606 ETH):
+
+            openPool(), direct call ................ 1 453 650 gas   (eth_estimateGas 1 563 312)
+            local / mainnet-fork figure ............   391-393k      (SPEC 20.3)
+            collection push, tx gas limit <= 500k .. no attempt, 49 980 gas, ETH accounted
+            collection push, 550k ... 1.60M ........ attempt started, FAILS, pool stays closed;
+                                                     burns 100k-759k gas on top of the 49 980
+                                                     (worst: limit 1.45M -> 808 698 gas used)
+            collection push, >= ~1.61M ............. pool opens (1 460 125 gas)
+
+        So between 0.5M and about 1.6M gas at the hook the attempt can only fail. SPEC 15.3 ("the gas floor
+        exists so that an attempt that cannot succeed is not started") and SPEC 20.1 ("the floor makes the
+        lazy attempt all-or-nothing") are false under these rules.
+
+Scenario (numbers from the Sepolia deployment as it stands, and for mainnet once Glamsterdam is live):
+        A mint costs about 860k gas there. The site's miner sends estimate x 1.5 (about 1.3M) for an
+        ordinary mint and adds 600 000 near the gate (about 1.9M). The mint itself uses about 0.8M before
+        the push, so the hook is entered with roughly 0.5M (ordinary) to 1.1M (gate) gas: inside the trap.
+        The 1016th minter, and every later minter until somebody calls openPool() directly with >= 1.6M
+        gas, pays for a failed opening (up to about 0.76M gas each; at 1 gwei 0.00076 ETH, at 20 gwei
+        0.015 ETH, for a mint whose price is 0.01-0.02 ETH). The pool does not open "by itself" as SPEC 2.2
+        promises. No ETH is lost or mis-accounted: the push returned success in every simulated case, the
+        reserve was credited, openPool() stays callable.
+
+        Why it is not worse: after a failed attempt receive() still returns normally (the self-call is in
+        try/catch and _fund already ran), so the collection does not defer and the mint completes.
+
+PoC:    contracts/market/test/audit/glamsterdam_sim.py (parts 1 and 2; read-only, prints the table above)
+        Baseline on the pre-Glamsterdam EVM, where the floor does hold:
+        test_audit_lazyOpen_gasSweep_allOrNothing, test_audit_lazyOpen_marginOfTheFloor (market, both
+        layers), test_audit_gate_gasSweep_realCollection_noHalfState (integration, real Collection).
+
+Fix (choose one; the contract is immutable, so decide before mainnet):
+        (a) Preferred: remove the lazy opening. receive() goes back to "no external call" (SPEC v1), which
+            no future repricing can break; the site (or anybody) sends openPool() as its own transaction
+            when totalMinted() reaches 1016. Delete OPEN_GAS_FLOOR, IOpenPool, SPEC A27 and the "+600 000"
+            rule of the miner.
+        (b) Keep it, with OPEN_GAS_FLOOR = 2_000_000. That covers the measured 1.45M inner cost under
+            CPSB = 1530 with about 28 % margin and is harmless under today's mainnet rules (the attempt
+            then simply needs a mint sent with about 2.3M gas; unused gas is refunded). State in the SPEC
+            that the constant is tied to EIP-8037's cost per state byte and that a later increase turns
+            the path into a harmless-but-wasteful no-op again. Change the miner's extra gas to match.
+        Either way, for the CURRENT Sepolia deployment: drop the +600 000 in web/src/lib/math.ts and open
+        the pool with a direct openPool() call (gas limit >= 1.7M).
+
+-----------------------------------------------------------------------------------------------------
+L-1  LOW (accepted by the owner as A26; re-measured)   A large buyback queue can be captured across
+              blocks; the opening minute is exactly when such a queue forms
+-----------------------------------------------------------------------------------------------------
+Where:  Hook.sol:562-632 (_touchBlock, _capAt, _buyback)
+What:   Inside one block the two limits hold: a buy / buyback / sell sandwich lost at least 7 % of the
+        stake in 1000 fuzz runs for stakes 0.001-50 ETH and queues 0.01-100 ETH. Across blocks the buyback
+        follows whatever price each block starts at, so a trader who buys, waits while the hook buys
+        behind him at up to 1 % per block, and sells, takes a share of the queue:
+            6 ETH pool, queue 0.06 ETH (1 %), stake 3 ETH, 20 blocks  -> attacker -0.203 ETH
+            6 ETH pool, queue 3 ETH (50 %),  stake 3 ETH, 200 blocks -> attacker +1.444 ETH (48 % of queue)
+        The gain comes out of the queue (ETH that was meant to be burned into price), never out of a
+        user's balance. With the 50 % opening fee, 4 ETH of buys in the first minute queue 1.5 ETH against
+        a 1.54 ETH opening pool, so the condition "queue > 5.26 % of the pool" is the normal state right
+        after the opening, not an edge case.
+PoC:    testFuzz_audit_buyback_sameBlockSandwichLoses, test_audit_buyback_crossBlockPump_quantified,
+        test_audit_buyback_queueCannotBeStuck
+Fix:    None needed for safety, and no cheap one exists: any holder benefits from a public buyback in
+        the same way, and a slower-moving price reference would be new state and new frozen numbers.
+        Keep as accepted; do not describe the queue as guaranteed price support on the site.
+
+-----------------------------------------------------------------------------------------------------
+L-2  LOW   The hook's CREATE2 transaction can be front-run: same hook, same address, but the deployer's
+           transaction burns its whole gas limit and the script refuses to continue
+-----------------------------------------------------------------------------------------------------
+Where:  contracts/integration/src/Deployer.sol:357, :385-386; SPEC 27.4 last sentence
+What:   `salt ++ initCode` sent to the public factory 0x4e59...956C is visible in the mempool. Whoever
+        sends it first deploys the identical hook at the planned address (the SPEC is right that this
+        does not hurt the wiring). But (1) the deployer's own call then hits a CREATE2 collision, which
+        consumes all gas given to it: in the test the inner call used the entire forwarded gas; on Sepolia
+        the hook transaction carried a 47.5-50.3M gas limit (31.8M used when it succeeds), so one grief
+        costs the deployer up to about 0.05 ETH per gwei there, and the griefer about 0.032 ETH per gwei;
+        (2) forge stops, and a re-run is rejected with "plan: the hook address already has code" until a
+        new plan (new nonces, new salt, new hook address) is made. The remaining planned transactions
+        would in fact have produced a correctly wired system that passes the whole checklist.
+PoC:    test_audit_deploy_frontRunHookCreate2 (integration)
+Fix:    Send the mainnet deployment through a private transaction endpoint (no public mempool), and keep
+        PRIMES / RENDERER reuse documented for the re-run. Optionally let _execute accept a pre-existing
+        hook whose runtime code and immutables match the plan, replacing transaction 4 by a zero-value
+        self-transfer that consumes the same nonce.
+
+-----------------------------------------------------------------------------------------------------
+L-3  LOW   Deploy.s.sol: mainnet defaults and missing post-broadcast verification
+-----------------------------------------------------------------------------------------------------
+Where:  contracts/integration/script/Deploy.s.sol:64 (MINT_START default = now + 3600), run() end
+What:   (1) On chain id 1 MINT_START silently defaults to one hour after the simulation. SPEC 26.2 asks
+        for at least 24 h after publication, and Collection's constructor reverts if MINT_START is already
+        past when transaction 6 is mined: a broadcast delayed by more than the margin leaves a paid-for
+        but dead hook and token (inert, see checked item C-9; under Glamsterdam about 40M gas wasted).
+        (2) The 27.5 checklist runs on the local simulation before broadcast and never against the chain
+        afterwards. The constructors' cross-checks make a half-wired system impossible, but "every line
+        must pass before the addresses are published" is not what the script proves.
+        (3) `--slow` is required by the procedure ("each transaction only after the previous one is mined")
+        but nothing enforces it.
+Fix:    On chain id 1 require MINT_START explicitly and require MINT_START >= block.timestamp + 24 h.
+        Add a read-only Verify script that runs _checklist against the live addresses of
+        deployments/1.json (with point 6's "buckets are zero" relaxed, see I-6) and run it before
+        publishing.
+
+-----------------------------------------------------------------------------------------------------
+L-4  LOW   Payers that forward only the 2300-gas stipend cannot pay the hook
+-----------------------------------------------------------------------------------------------------
+Where:  Hook.sol:254-270 (receive -> _fund writes two storage slots and emits)
+What:   The hook is the ERC-2981 royalty receiver. A marketplace or splitter that pays with Solidity
+        `transfer` / `send` (2300 gas) reverts in receive(); depending on the payer the sale fails or the
+        royalty is skipped. Payers using `call` (Seaport and similar) and WETH payers (unwrapRoyalties)
+        work: the real WETH9 `withdraw`, which itself uses a 2300-gas transfer, is fine because receive()
+        returns immediately for WETH (verified on the fork and on Sepolia under the new gas rules).
+PoC:    test_audit_receive_needsMoreThanTheStipend; test_audit_fork_unwrapRoyalties_realWeth_2300Stipend
+Fix:    Accept and document ("royalties must be sent with call or as WETH"). A stipend-safe receive()
+        would need lazy accounting of unaccounted balance, which is not worth the new code.
+
+-----------------------------------------------------------------------------------------------------
+INFO
+-----------------------------------------------------------------------------------------------------
+I-1   Gas figures of SPEC 20 and INTEGRATION_REPORT section 6 describe pre-Glamsterdam rules only. Sepolia
+      no longer rehearses today's mainnet gas (see section 4). SPEC 3.4 / 27.6 say both chains run Fusaka;
+      Sepolia runs Glamsterdam.
+I-2   Fee on partial fills (A31): for the two ETH-specified shapes the fee is taken on the specified
+      amount in beforeSwap (Hook.sol:477-495) even if the swapper's own price limit stops the swap early;
+      an exact-ETH-out sell can end owing ETH. Never an under-charge. Argued from the code, not separately
+      tested; routers that bound by amount (Universal Router) never trigger it.
+I-3   Stuck value (A32) confirmed: donate() is not guarded (no donate flag in 0x2ACC), works once the pool
+      exists, changes neither price, liquidity nor cap, and can never be collected; ETH `take`n to the
+      hook by a stranger is in no bucket. test_audit_donate_possibleButInert,
+      test_audit_unaccountedEthFromManagerIsInert.
+I-4   Fee and gate bypass through other pools (A21): PQ minted by pre-gate burns can be paired with ETH in
+      any hookless v2/v3/v4 pool before token 1016 exists. Not preventable; the locked liquidity, the fee
+      and the buyback exist only in the hook's pool.
+I-5   Pre-gate burns sold into the fresh pool (A25), recomputed: 681 625 PQ sold into 1.536606 ETH /
+      307 321 PQ removes 1.059 ETH (68.9 %) before fees. Accepted by the owner (OD-a).
+I-6   Checklist point 6 requires launchReserve() == projectDue() == 0. After deployment anyone can make
+      that false with 1 wei. Harmless for the script (it checks its own simulation) but it would fail an
+      honest post-deployment verification; check "balance >= reserve + projectDue" instead.
+      Deployer.sol:467 refers to tools/check-locks.mjs, which does not exist. SPEC 27.5 point 4 says the
+      mainnet PoolManager code hash is pinned; _checklist compares addresses only.
+I-7   SPEC 15.6 says a caller can skip the in-swap buyback by starving the inner call of gas. On the
+      current EVM that did not happen at any of 181 gas limits (the 1/64 left cannot finish the router's
+      settlement; the swap reverts as a whole), and at 25k granularity not on Sepolia either. Harmless
+      either way. SPEC 3.3 quotes 358k for the inner openPool(); measured here 374 874 (margin to 492k:
+      24 %).
+I-8   The testnet guards (TestnetHook constructor and sweep, TestnetCollection, PlaceholderRenderer) test
+      chain id 1 only. Deploy.s.sol restricts itself to chain ids 1 / 11155111 / 31337, which covers the
+      scripted path; a hand deployment of a sweepable variant on another production chain is not blocked
+      by the contracts. test_audit_testnetHook_refusesChainId1.
+I-9   Routers. Tested on the mainnet fork against Uniswap's deployed Universal Router
+      (0x66a9893c...BA8Af), V4Quoter (0x52F0E24D...E1203) and Permit2: all four single-hop swap shapes,
+      quote == execution to the wei, in-swap buyback inside the router's unlock, opening-block 50 % fee.
+      NOT tested: multi-hop paths, WRAP/UNWRAP commands, Permit2 signature flows, any aggregator (1inch,
+      0x, CoW, KyberSwap, Odos, ParaSwap), wallet swap widgets, Uniswap's routing API / interface (which
+      may not route a pool with an unknown hook at all). Anything that prices the pool from slot0 and
+      liquidity alone will be 5 % off, because the pool's own fee is 0: quotes must come from the Quoter.
+I-10  Under Glamsterdam the first swap after the opening that carries a buyback used 667 780 gas, the
+      first buyback() 466 828, withdrawProject() to a never-used address 335 265 (account creation is
+      183 600). No constant is involved; the site's gas headroom must come from eth_estimateGas.
+      Unconfirmed: on the very first push, when the hook's two accounting slots are new, EIP-8037's refill
+      on a failed frame may let a minter force a deferral (Collection.hookDue) by gas limit, contrary to
+      SPEC 11.4; harmless (the next push carries it) and outside this scope.
+
+
+=====================================================================================================
+2. CHECKED AND FOUND SOUND
+=====================================================================================================
+C-1  Permission flags vs callbacks. 0x2ACC = beforeInitialize | beforeAddLiquidity | beforeRemoveLiquidity
+     | beforeSwap | afterSwap | beforeSwapReturnsDelta | afterSwapReturnsDelta. Every flagged callback is
+     implemented, checks msg.sender == POOL_MANAGER and the exact key; unflagged ones revert and are never
+     called. The constructor enforces the flag bits.
+C-2  Pool hijack. initialize() with the hook's key fails before the hook has code, after it, at any
+     price including the launch price, and for every other key naming the hook (fee, spacing, dynamic
+     fee, other token); swaps before the gate fail; the opening then lands exactly on
+     INIT_SQRT_PRICE_X96 = 0x1bf36ae31d6e461e24ca4ec9691 (= sqrt(200 000) * 2^96; 200 000 PQ per ETH).
+     Local and real PoolManager. test_audit_open_poolCannotBeInitialisedByAnyoneElse.
+C-3  Opening maths. 1000 fuzz runs locally (128 on the fork): reserves 2e6 wei .. 50 000 ETH, ETH gifts,
+     PQ parked on the hook and on the PoolManager beforehand. Always: ethUsed <= reserve, dust < 1e-12 of
+     the reserve, dust becomes the queue, T = reserve * 200 000, no PQ left on the hook, project share
+     untouched, second opening impossible. Nothing a third party holds or sends can make openPool()
+     revert or change the price. The sync(native) / sync(TOKEN) before each settle neutralises a stale
+     sync. Opening at 1015 fails, at 1016 works; a reverting collection only delays.
+     testFuzz_audit_open_roundingAndForeignBalances, test_audit_open_gateBoundary.
+C-4  Lazy opening and re-entrancy. The self-call is nonReentrant, reaches only the collection's view,
+     the token and the PoolManager, and reverts as a whole on any failure (already unlocked, lock held,
+     gate not reached, out of gas). On the current EVM, for every push gas limit from 30k to 900k and for
+     every mint gas limit from 150k to 1.1M through the real Collection: the call fails entirely, or the
+     ETH is accounted and the pool is entirely open or entirely closed; never a deferred share.
+C-5  Fee accounting, four shapes, to the wei (formulas of SPEC 15.5, hook balance, swapper balance, pool
+     delta), and 1000 random sequences of the four shapes + gifts + buybacks + time, including inside the
+     decay window: hook balance >= queue + projectDue, every funded wei in exactly one bucket, per-block
+     cap respected, the PoolManager always left settled. Delta signs: beforeSwap returns +fee on the
+     specified currency, afterSwap +fee on the unspecified one, each matched by take(ETH, hook, fee).
+     test_audit_fee_fourShapes_exact, testFuzz_audit_fee_randomSequence.
+C-6  Fee decay. Monotonic, 5000 bps in the opening block, 500 from +60 s, keyed to block.timestamp of the
+     openPool transaction; on mainnet a proposer cannot move a slot's timestamp. No same-block trick: the
+     opening block always pays 50 %.
+C-7  Buyback. Cap and price limit both anchored to the price recorded before the block's first swap
+     (every foreign swap passes beforeSwap; liquidity is constant), so neither can be moved inside a
+     transaction. The try/catch self-call: all state the buyback touches is written inside the inner
+     frame, so an out-of-gas or revert there undoes it completely; nothing is written between the fee
+     accounting and the try. The hook's own swap skips the callbacks (no fee, no recursion).
+     unlockCallback is reachable only from the hook's own unlock with the lock held; buybackInSwap only
+     from the hook. Queue cannot be stuck: blocking it needs a paid >1 % buy as the first trade of every
+     block; cap is never 0. test_audit_buyback_gasStarvedInnerCall_noCorruption,
+     test_audit_buyback_queueCannotBeStuck, test_audit_hookPosition_isConstantUnderEveryEntryPoint.
+C-8  Liquidity. Add, remove and zero-poke by a third party fail for the hook's range and others, any
+     salt; the hook has one modifyLiquidity call site, positive, reachable only from openPool
+     (T_LAUNCHING is set only around that unlock and no untrusted code runs inside it). No JIT liquidity.
+     test_audit_liquidity_nobodyAddsRemovesOrPokes.
+C-9  Deployment wiring. Token and Collection addresses depend only on the deployer and its nonces; a
+     third party cannot occupy them. Between the transactions an outsider can only send the hook ETH
+     (becomes reserve) - openPool() reverts while COLLECTION has no code. A failed or out-of-order
+     transaction fails closed through the constructor cross-checks. An abandoned hook is inert even
+     though a repeated run puts the new Token at the old hook's COLLECTION address.
+     test_audit_deploy_abandonedHookIsInert.
+C-10 Token. mint only by COLLECTION, launchMint only by HOOK and once (flag set before the mint), burn
+     only of the caller's balance, no other supply path; EIP-712 domain = (PQuantum, 1, chain id, token)
+     and follows the chain id; permit replay fails. OpenZeppelin ERC20 / ERC20Permit unmodified.
+C-11 Project share. A PROJECT that reverts locks only its own 25 %; opening, trading, fees and buyback go
+     on. withdrawProject is non-reentrant with state final before the call.
+     test_audit_project_revertingRecipientLocksOnlyItsShare.
+C-12 Code vs SPEC sections 14, 15.1-15.7, 17.2, 17.3: no behavioural divergence found other than the
+     documentation points in I-1, I-6, I-7.
+
+
+=====================================================================================================
+3. NOT VERIFIED
+=====================================================================================================
+- Glamsterdam rules could not be run locally (forge 1.5.1 has no such fork); they were exercised only
+  through eth_simulateV1 on a public Sepolia node, with state overrides, not with a real solved mint.
+  That the 1016th mint itself completes after a failed attempt is shown for the push, argued for the
+  rest of mint().
+- The EIP texts were read through a page-summarising fetcher. The key numbers were cross-checked against
+  chain data: Sepolia receipts in contracts/integration/broadcast (TestnetHook 31 843 727 gas for 20 459
+  bytes = 1 556 gas per byte) and the simulations.
+- My suite was run on a local PoolManager and on a mainnet fork (block 26 609 521), not on a Sepolia fork.
+- Aggregators and multi-hop routing (I-9). Real MEV competition around the opening. The economic models
+  behind OD-a / OD-b / OD-c beyond the cases in L-1 and I-5.
+- contracts/core (Collection, Lock, Renderer) except the push and the constructor checks the hook relies
+  on. The web miner except the one gas rule cited in M-1.
+
+
+=====================================================================================================
+4. THE GAS QUESTION
+=====================================================================================================
+Cause. Sepolia runs the Glamsterdam fork since 2026-10-06 13:53:36 UTC (timestamp 1791294816; confirmed by
+eth_config on a Sepolia node, whose blocks carry blockAccessListHash and slotNumber). Two of its EIPs
+reprice state:
+  EIP-8037 "State Creation Gas Cost Increase": a fixed cost per state byte, CPSB = 1530 gas.
+      new storage slot (0 -> nonzero)   20 000 -> 64 x 1530 =  97 920
+      code deposit                      200 / byte -> 1530 / byte
+      new account (CREATE, or value to an empty address)  32 000 / 25 000 -> 120 x 1530 = 183 600
+      State gas is metered separately; it is drawn from a reservoir that exists only for the part of
+      tx.gas above the 16.7M execution cap (EIP-7825), otherwise from ordinary gas. The GAS opcode
+      (gasleft()) does not include the reservoir. On a frame that reverts or runs out of gas the state
+      gas it was charged is returned to the parent.
+  EIP-8038 "State-Access Gas Cost Update": cold account access 2600 -> 3000, storage write surcharge
+      2800 -> 10 000, CREATE access 7000 -> 12 000; the 2300 call stipend is unchanged.
+That is the observed 1 556-1 580 gas per deployed byte (1530 + init code execution and calldata) and the
+jump of a mint from 263-309k to 850-870k (about seven new slots x 78k more each).
+
+Mainnet. Both EIPs are "Scheduled for Inclusion" in Glamsterdam (meta EIP-7773) and in Last Call. Hoodi is
+set for 2026-12-15 19:12:24 UTC. No mainnet date exists; the Ethereum Foundation's announcement says it
+"does not schedule a mainnet upgrade", ethereum.org says "Mainnet activation is not yet scheduled", and
+eth_config on mainnet reports no next fork. The numbers can still change before mainnet (EIP-8037 says a
+later EIP may re-derive CPSB).
+
+What it means here.
+  Deployment (mainnet variants, 55 618 bytes of runtime code in five contracts): about 11.4M gas today,
+      about 87-88M after the fork (Sepolia, testnet variants: 91.5M measured). The hook
+      (about 28.5M) and the collection (about 23.5M) transactions then exceed 16.7M total gas, which is
+      allowed because the cap applies to execution gas only; the hook alone is half a 60M block.
+  Mint: about +0.55M gas per mint for good (0.33-0.37M at mainnet levels becomes about 0.9M).
+  Constants and forwarded gas in the contracts:
+      OPEN_GAS_FLOOR = 500 000 ............ BROKEN by the repricing: finding M-1.
+      Collection -> hook push ............. forwards all gas; fine.
+      PoolManager -> hook (fee take) ...... forwards all gas; receive() returns at once; fine.
+      hook -> PROJECT ..................... forwards all gas; fine (first payment to a never-used address
+                                            costs 183 600 more, paid by the caller).
+      WETH9.withdraw -> hook (2300) ....... fine before and after (simulated on Sepolia: success).
+      try/catch around the in-swap buyback: no gas constant; only the 63/64 rule; fine.
+      No other gas literal exists in Hook.sol or Token.sol.
+  Off-chain: forge's local simulation and SPEC section 20 under-estimate by 3-7x; use the node's
+      eth_estimateGas everywhere (the Sepolia broadcast did), and never a fixed gas limit on the site.
+The EF announcement says the same in general terms: "Contracts that rely on fixed gas stipends, hardcoded
+gas limits, or assumptions about remaining gas may need changes."
+
+Sources
+  https://eips.ethereum.org/EIPS/eip-8037
+  https://eips.ethereum.org/EIPS/eip-8038
+  https://eips.ethereum.org/EIPS/eip-7773
+  https://blog.ethereum.org/2026/09/17/glamsterdam-testnet-announcement   (also lists the client releases:
+      go-ethereum 1.17.7, Reth 2.7.0, Nethermind 2.1.0, Besu 26.9.0, Erigon 3.7.1, ...)
+  https://ethereum.org/roadmap/glamsterdam/
+
+
+=====================================================================================================
+5. HOW TO RE-RUN
+=====================================================================================================
+  cd contracts/market
+  forge test --match-contract AuditLocalTest                                   # 21 tests, all pass
+  MAINNET_RPC_URL=https://ethereum-rpc.publicnode.com \
+    forge test --match-contract AuditForkTest                                  # 23 tests, all pass
+  python3 test/audit/glamsterdam_sim.py                                        # Sepolia, read-only
+  cd ../integration
+  forge test --match-path "test/audit/*"                                       # 4 tests, all pass
+Files added (tests only): contracts/market/test/audit/{AuditSuite.sol, AuditLocal.t.sol, AuditFork.t.sol,
+glamsterdam_sim.py}, contracts/integration/test/audit/AuditIntegration.t.sol.
+
+
+=====================================================================================================
+6. JUDGEMENT
+=====================================================================================================
+The hook and the token are carefully built; the custody, settlement and liquidity-lock logic held against
+everything tried here. Fit for mainnet after: M-1 is fixed in the contract (it cannot be fixed later), the
+SPEC's gas sections are re-measured under both rule sets, L-2 / L-3 are handled in the deployment
+procedure, and the site quotes through the Quoter. This review is one reviewer's pass; it does not replace
+the external audit the plan requires.

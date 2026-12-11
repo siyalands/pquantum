@@ -118,3 +118,27 @@ contract Marketplace {
         require(paid, "seller payment failed");
     }
 }
+
+/// @notice A contract that holds NFTs and can refuse ETH (a vault, an escrow, a module without `receive`):
+///         the owner the rent credit of SPEC 11.6 exists for. `exec` lets a test act through it.
+contract Vault {
+    bool public rejecting = true;
+
+    function setRejecting(bool on) external {
+        rejecting = on;
+    }
+
+    function exec(address target, bytes calldata data) external returns (bytes memory) {
+        (bool ok, bytes memory ret) = target.call(data);
+        if (!ok) {
+            assembly {
+                revert(add(ret, 32), mload(ret))
+            }
+        }
+        return ret;
+    }
+
+    receive() external payable {
+        require(!rejecting, "vault: no ETH");
+    }
+}

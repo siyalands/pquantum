@@ -80,14 +80,17 @@ a block if the endpoint serves history. Fuzz tests run 1 000 times; invariants 2
 
 | Call | Gas |
 |---|---|
-| sell exact TOKEN in, first trade of the block, buyback spends the cap | 250 299 |
-| buy exact ETH in, first trade of the block, buyback to the price limit | 192 395 |
+| sell exact TOKEN in, first trade of the block, buyback spends the cap | 250 277 |
+| buy exact ETH in, first trade of the block, buyback to the price limit | 192 373 |
 | sell exact TOKEN in, no buyback | 114 025 |
 | sell exact ETH out, no buyback | 114 870 |
 | buy exact TOKEN out, no buyback | 121 352 |
 | buy exact ETH in, no buyback | 114 893 |
-| `buyback()` | 119 585 |
-| `openPool()` (direct call, collection double; `test_gas_openPool`) | 391 146 |
+| `buyback()` | 119 563 |
+| `openPool()` (direct call, collection double; `test_gas_openPool`) | 391 124 |
+
+(SPEC v1.2: the lazy opening inside `receive()` and `OPEN_GAS_FLOOR` are removed; `receive()` is accounting
+only and the pool is opened by `openPool()` alone. No constant of the hook is an amount of gas.)
 
 Excludes the 21 000 intrinsic gas; includes the test router's unlock, settlement and refund. The "with
 buyback" rows also carry the first-touch-of-block bookkeeping; a buyback adds roughly 80–135k gas.

@@ -5,7 +5,9 @@ Single source of truth for the contracts, the browser miner and the site. The pr
 is `PQuantum`, symbol `PQ`. In the text below the words `COLLECTION` and `TOKEN` remain as shorthand for
 these two contracts (and "TOKEN" as the unit of the ERC-20, i.e. PQ).
 
-Status: **v1.1, 2026-12-11.** v1 (draft 1 of the same day) was implemented independently in
+Status: **v1.2, 2026-12-12.** v1.2 implements the owner's fix package after the two security reviews
+(`docs/AUDIT_CORE.txt`, `docs/AUDIT_MARKET.txt`); the changelog is directly below. v1.1 (2026-12-11) is
+described in the rest of this paragraph and remains the base. v1 (draft 1 of the same day) was implemented independently in
 `contracts/core` (collection), `contracts/market` (token and hook) and `miner/`; each implementer logged
 where v1 was ambiguous, wrong or overridden. v1.1 reconciles those logs (44 items) and the owner's decisions
 made after v1 (launch reserve instead of deployer ETH and genesis supply; `LAUNCH_PRICE`; 60 s launch fee
@@ -15,6 +17,17 @@ contract projects, and three decisions that needed the owner (OD-a, OD-b, OD-c);
 are now decided and final (section 26) and implemented in both contract projects. Where v1.1 and the code
 disagree, `SPEC_CHANGES.txt` says which one moves; where this file and an older document disagree, this
 file wins. Section 24 lists every deviation.
+
+**Changelog v1.1 → v1.2** (all implemented and tested in the three contract projects; nothing deployed):
+
+| # | Finding | Change | Sections |
+|---|---|---|---|
+| 1 | market M-1 | The lazy pool opening is **removed**. The hook's `receive()` is accounting only and makes no external call; the pool is opened only by the permissionless `openPool()`. `OPEN_GAS_FLOOR` and `Hook.OPEN_GAS_FLOOR()` no longer exist. ETH that arrives after the gate and before `openPool()` is treated exactly like ETH before the gate (25 % project share, 75 % launch reserve); the opening takes the whole reserve. No constant in any contract depends on a gas amount any more | 3.3, 8.2, 11.4, 15.2, 15.3, 17.3, 17.5, 18, 20, A27 |
+| 2 | core L-1 | A token revealed through the fallback path renders the base value of every trait slot (Slate tier, no upside); the renderer and the JS reference changed together, 864 vectors | 13.5, 16.2, 16.6 |
+| 3 | core L-2 | `approve`, `transferFrom` and both `safeTransferFrom` revert `WrongPayment` when called with ETH | 11.5, 17.1 |
+| 4 | core L-3 | Rent that cannot be delivered to the owner is credited instead of reverting the call: `owed`, `totalOwed`, `withdrawOwed`, `withdrawOwedTo`, events `RentDeferred`, `OwedWithdrawn`; the invariant counts the credits | 11.3, 11.5, 11.6, 12, 17.1 |
+| 5 | market L-2, L-3, I-6 | Deploy script: `MINT_START` required on chain id 1; a post-broadcast verification against chain state (`verify()`); the CREATE2 front-run failure mode documented | 27.3, 27.4, 27.5 |
+| 6 | core M-1, market L-1, market L-4 | Accepted by the owner, documented with the reviewers' numbers | 22.1 |
 
 Built from `docs/PLAN.md`, `docs/REFERENCE.md`, the A5 simulation report, `miner/BENCHMARK.md`, `curves/`
 and the owner's decisions (curve per lock, one difficulty controller, no owner, delayed seed, reference
@@ -36,10 +49,10 @@ argued):
 | Controller simulation | `sim/controller_validation.py`, `sim/results/v1…v5` | section 21 |
 | Order-search cost | `sim/lock_reference.py stats`, `sim/results/v6_order_search.md` | section 18 |
 | Rent ledger and reference examples | `sim/rent_reference.py`, `sim/results/v7_rent.md`, `economy_vectors.json` | invariant holds; reference examples reproduce to the wei |
-| Collection implementation | `contracts/core` | 155 tests green (run in the integration pass); gas in section 20.1 |
-| Token and hook implementation | `contracts/market` | 84 local and 80 mainnet-fork tests green (run in the integration pass); gas in section 20.3 |
-| Renderer ("Terminal" art) | `contracts/core/src/Renderer.sol`, reference `art/terminal/generator.js` | `tokenURI` byte-identical to the JS reference on 739 vectors; 19 tests; size and gas in sections 16.6 and 20.4 |
-| The real contracts together | `contracts/integration` | 48 local tests (two variants, 6 of them invariants), 22 on a mainnet fork, 22 on a Sepolia fork, all green; `docs/INTEGRATION_REPORT.txt` |
+| Collection implementation | `contracts/core` | v1.2: 249 tests green, including the reviewers' PoCs as regression tests; gas in section 20.1 |
+| Token and hook implementation | `contracts/market` | v1.2: 106 local and 104 mainnet-fork tests green; gas in section 20.3 |
+| Renderer ("Terminal" art) | `contracts/core/src/Renderer.sol`, reference `art/terminal/generator.js` | `tokenURI` byte-identical to the JS reference on 864 vectors (the 733 non-fallback vectors of v1.1 unchanged to the byte); 22 tests; size and gas in sections 16.6 and 20.4 |
+| The real contracts together | `contracts/integration` | v1.2: 71 local tests (two variants, 8 of them invariants), 30 on a mainnet fork, 30 on a Sepolia fork, all green; `docs/INTEGRATION_REPORT.txt` describes the v1.1 pass |
 | TOKEN outstanding at the opening (v1.1) | `sim/pregate_burn.py`, `sim/results/v8_pregate_burn.md` | section 21.6 |
 | Buyback queue and cap (v1.1) | `sim/buyback_queue.py`, `sim/results/v9_buyback_queue.md` | section 21.7 |
 
@@ -77,8 +90,8 @@ sent to any public network.
 | Eligible / joined | An epoch's tokens start earning at the first mint of the next epoch; the epoch has then "joined" |
 | Live eligible (`liveEligible`) | Number of unburned tokens in joined epochs |
 | Dead | A burned token of a joined epoch (or burned before its epoch joined) |
-| Hook | Our Uniswap v4 hook contract; also the treasury that receives mint ETH, fees and royalties, opens the pool, and buys and burns TOKEN |
-| Launch reserve | Before the pool opening: the 75 % part of all ETH the hook has received. Becomes the pool's permanent liquidity |
+| Hook | Our Uniswap v4 hook contract; also the treasury that receives mint ETH, fees and royalties, opens the pool (when anyone calls `openPool()`), and buys and burns TOKEN |
+| Launch reserve | Before the pool opening (that is, until `openPool()` has run, also after the gate is reached): the 75 % part of all ETH the hook has received. Becomes the pool's permanent liquidity |
 | Opening | The `openPool()` transaction: the pool is created from the launch reserve and trading starts. Possible once 1016 tokens are minted (the gate) |
 | Queue | After the opening: ETH held by the hook waiting to be spent on buyback |
 | Reveal | Fixing a token's seed from its commit and the hash of the block after its mint block |
@@ -172,7 +185,6 @@ immutable deployment. Values marked **check** must be confirmed by the owner (se
 |---|---|---|---|---|
 | `TRADING_OPENS_AT` | 1016 | tokens minted (end of epoch 6); from here `openPool()` works | reference; owner | final |
 | `LAUNCH_PRICE` | 0.000005 ETH = 5·10¹² | wei per whole TOKEN (10¹⁸ base units) at the opening | owner (the reference pool's 5 ETH : 1 000 000 TOKEN) | final |
-| `OPEN_GAS_FLOOR` | 500 000 | gas that must be left in `receive()` for the lazy opening to be tried | v1.1; `openPool()` measured at 391k (local) to 393k (real contracts, mainnet fork) as a transaction, about 358k as an inner call; 63/64 of the floor is 492k | final — only a convenience threshold |
 | `FEE_BPS` | 500 | bps of the ETH side | reference, live value (launched at 250, raised by its owner) | **check** — can never be changed |
 | `DECAY_START_BPS` | 5000 | bps | reference | fairly |
 | `DECAY_WINDOW` | 60 | s from the opening | owner (the reference used 600) | final |
@@ -190,7 +202,8 @@ immutable deployment. Values marked **check** must be confirmed by the owner (se
 
 There is no `LAUNCH_ETH` and no `GENESIS_SUPPLY`: the pool is funded by the launch reserve and `T =
 reserve / LAUNCH_PRICE` freshly minted TOKEN (section 15.3). There is no `CAP_PER_BLOCK` either: the cap is
-computed (section 15.6).
+computed (section 15.6). There is no `OPEN_GAS_FLOOR` either (removed in v1.2 with the lazy opening): no
+constant of `Hook`, `Token` or `Collection` is an amount of gas, and no branch in them compares `gasleft()`.
 
 ### 3.4 Names (final, owner decision)
 
@@ -476,10 +489,11 @@ Rules that follow from this.
   the corresponding errors; tests MUST trigger one failure at a time. Inside step 8 the order is the one of
   section 6.
 - When the hook push of step 13 runs, `totalMinted()` already returns `id` and the views are callable (the
-  guard blocks state-changing re-entry only). The hook relies on both (section 15.3).
-- Event order: `Mined` is emitted after the hook push, so when the push opens the pool, the hook's
-  `Launched` and `TradingOpened` precede `Mined` of the same transaction in the log. Indexers MUST NOT
-  assume otherwise.
+  guard blocks state-changing re-entry only). Since v1.2 the hook reads nothing during the push; the order
+  is kept so that an `openPool()` in a later transaction of the same block sees the mint.
+- Event order: `Mined` is emitted after the hook push, so the hook's `Funded` precedes `Mined` of the same
+  transaction in the log. No mint emits `Launched` or `TradingOpened` (v1.2): those come from the
+  `openPool()` transaction.
 
 ---
 
@@ -628,14 +642,19 @@ claim(id):                                                              non-reen
     require msg.sender is the owner of id or approved for it            else NotOwnerOrApproved
     amount = claimable(id) ; require amount > 0                         else NothingToClaim
     cursor[id] = accPerToken
-    send amount wei to ownerOf(id)                                      else TransferFailed (whole call reverts)
     emit RentClaimed(id, owner, amount)
+    payOrCredit(ownerOf(id), amount)                                    // section 11.6; never reverts the call
 
-claimMany(ids): same per id, in the order given, one ETH transfer and one event per paid id; ids with nothing
+claimMany(ids): same per id, in the order given, one payOrCredit and one event per paid id; ids with nothing
                 to claim are skipped (a repeated id is paid once); reverts NothingToClaim if the total is 0;
                 reverts NoSuchToken / NotOwnerOrApproved if any id fails those checks. All cursors are
-                updated and all events emitted before the first ETH transfer.
+                updated and all RentClaimed events emitted before the first ETH transfer. An owner that
+                cannot receive ETH is credited (11.6) and the batch goes on.
 ```
+
+`RentClaimed` (and `Burned`, section 12) are emitted before the ETH transfer; events of the receiver's own
+code therefore follow them in the log. `amount` in both is what the token earned, whether it was paid or
+credited.
 
 The standard ERC-721 getters (`ownerOf`, `getApproved`, …) keep the library's own error for a token that
 does not exist; `NoSuchToken` is used by `claim`, `claimMany`, `burn`, `reveal` and `tokenURI`.
@@ -654,8 +673,9 @@ flushToHook(): non-reentrant; same with amount = hookDue; reverts NothingToClaim
                reverts TransferFailed if the call fails
 ```
 
-A failing hook can never block a mint. The push MUST forward all remaining gas (the hook may open the pool
-inside it, section 15.3) and MUST be the last external interaction of `mint`. A deferral cannot be forced
+A failing hook can never block a mint. The push MUST forward all remaining gas (no stipend and no constant;
+the real hook's `receive()` is a fixed piece of accounting and since v1.2 does nothing else, section 15.2)
+and MUST be the last external interaction of `mint`. A deferral cannot be forced
 by choosing the gas limit: for the hook's accounting (about 30–50k gas) to run out, the collection would be
 left with 1/64 of that, too little to finish the mint, so the whole transaction fails instead.
 
@@ -664,22 +684,67 @@ left with 1/64 of that, too little to finish the mint, so the whole transaction 
 At the end of every transaction:
 
 ```
-address(collection).balance  ≥  Σ claimable(id) over all living tokens  +  hookDue
+address(collection).balance  ≥  Σ claimable(id) over all living tokens  +  hookDue  +  totalOwed
+totalOwed  =  Σ owed(account) over all accounts
 ```
 
 Why it holds: a mint adds `toLive` wei to the balance and `floor(toLive·ACC_SCALE / liveEligible)` to the
 accumulator, so the `liveEligible` earning tokens together gain at most `toLive`; each claim pays
 `floor(…)` of what its token gained; a token burned before its epoch joined never enters `liveEligible`;
-a burned eligible token is paid in the burn itself and leaves `liveEligible`. All rounding is down, towards
-the contract. The remainder (dust: a few thousand wei over 5 000 mints in `sim/results/v7_rent.md`) stays in
+a burned eligible token is paid (or credited, 11.6) in the burn itself and leaves `liveEligible`; a credit
+moves an amount from the first term to the third without moving ETH, and a withdrawal removes the same
+amount from the balance and from `totalOwed`. All rounding is down, towards the contract. The remainder (dust: a few thousand wei over 5 000 mints in `sim/results/v7_rent.md`) stays in
 the contract for ever; there is no sweep. ETH forced into the contract (self-destruct) only increases the
-left side. So does ETH sent along with `approve`, `transferFrom` or `safeTransferFrom`, which are payable
-in the ERC-721 library used; such ETH is lost to the sender. The site MUST never attach value to them.
+left side. `approve`, `transferFrom` and both `safeTransferFrom` are payable in the ERC-721 library used
+(and in the ABI); since v1.2 the collection overrides them and reverts `WrongPayment` when `msg.value != 0`,
+so no ETH can be stranded through them. The only payable entry that accepts value is `mint`. The check is
+in the four overrides only and adds no gas to `mint`.
 
 `sim/rent_reference.py` is the integer model of sections 10–12; `sim/results/economy_vectors.json` is a
 191-step trace (mint / claim / burn with the resulting `accPerToken`, `liveEligible`, balance, hook total,
-reward) that the contract tests MUST reproduce. The same fuzz (random mint / claim / burn) MUST be a Foundry
-invariant test.
+reward) that the contract tests MUST reproduce. The same fuzz (random mint / claim / burn, with an owner
+that refuses ETH at random and withdrawals of its credit) MUST be a Foundry invariant test; it is one in
+`contracts/core` (handler with a refusing holder) and in `contracts/integration` (the three real contracts
+with a vault that refuses ETH).
+
+### 11.6 Rent that cannot be delivered (v1.2)
+
+Rent is pushed to the owner. An owner that is a contract may refuse ETH (no `receive`, a reverting one, a
+vault, an escrow). In v1.1 that made `claim`, `claimMany` and — worst — `burn` revert for such an owner, and
+one such token blocked a whole `claimMany` batch. Since v1.2:
+
+```
+owed[account]      // wei credited to account and not yet withdrawn
+totalOwed          // Σ owed
+
+payOrCredit(to, amount):                           // used by claim, claimMany and burn; never reverts
+    (ok, ) = to.call{value: amount, gas: all remaining}("")        // as before: empty calldata, data not copied
+    if !ok: owed[to] += amount ; totalOwed += amount ; emit RentDeferred(to, amount)
+
+withdrawOwed():        non-reentrant; pays owed[msg.sender] to msg.sender
+withdrawOwedTo(to):    non-reentrant; pays owed[msg.sender] to `to`
+    both: amount = owed[msg.sender] ; require amount > 0          else NothingToClaim
+          owed[msg.sender] = 0 ; totalOwed −= amount
+          emit OwedWithdrawn(msg.sender, to, amount)
+          send amount to the receiver (all remaining gas)          else TransferFailed (whole call reverts:
+                                                                   the credit is unchanged)
+          `to == address(0)` reverts TransferFailed
+```
+
+- The credit belongs to the address that was the owner when the rent was settled. Only that address can
+  move it (to itself or to an address it names); nobody can withdraw on behalf of another. A transfer of the
+  token afterwards does not move the credit: the token's rent was settled (its cursor moved).
+- A credit never expires, earns nothing, and is not part of `liveEligible` accounting.
+- Gas: the payment forwards all remaining gas, exactly as in v1.1. A caller cannot turn a payment into a
+  credit by choosing the gas limit unless the receiver's own code needs a very large amount: for the
+  receiver to run out of gas, the caller is left with 1/64 of what the receiver got, which must still pay
+  for the credit (about 45k for two fresh slots and the event). Measured (`contracts/core/test/Owed.t.sol`):
+  receivers needing up to 2 M gas cannot be forced into a credit; one needing 4 M can. A forced credit loses
+  nothing: the same owner withdraws it.
+- Reentrancy: `claim`, `claimMany`, `burn`, `withdrawOwed`, `withdrawOwedTo` share the transient guard;
+  state is final before every transfer.
+- `TransferFailed` is no longer reachable from `claim`, `claimMany` or `burn`; it remains for
+  `flushToHook`, `withdrawOwed` and `withdrawOwedTo`.
 
 ---
 
@@ -707,9 +772,10 @@ burn(id):                                                    non-reentrant
     if joined(epochOf(id)): liveEligible −= 1
     else:                   burnedInEpoch[epochOf(id)] += 1
     totalBurned += 1 ; burn the ERC-721 token (the mint record stays readable)
-    if reward > 0: TOKEN.mint(owner, reward)
-    if rent   > 0: send rent wei to owner                    else TransferFailed
     emit Burned(id, owner, reward, rent)
+    if reward > 0: TOKEN.mint(owner, reward)
+    if rent   > 0: payOrCredit(owner, rent)                  // section 11.6: an owner that refuses ETH is
+                                                             // credited; the burn cannot be blocked
 ```
 
 In its own epoch a token returns 1000 TOKEN. During the next epoch the amount slides linearly, by tokens
@@ -811,13 +877,17 @@ backlog. If minting stops, any holder, marketplace bot or the site can call `rev
 - The solution cannot be varied: `k` is unique for the lock; a different serial or counter is a different
   lock that needs a full solve, and its seed is just as unpredictable.
 - Nobody chooses the reveal time: the target block is fixed at mint and anyone can finalise.
-- Residual choice 1 (fallback): the fallback seed depends only on the commit, so a holder knows both
-  candidates one block after minting and would get the fallback if **nobody at all** revealed the token for
-  27.3 hours. That needs minting to be stopped for that long (the next mints finalise it) and nobody willing
-  to spend about 50k gas. It is one alternative draw, not a re-roll.
+- Residual choice 1 (fallback), closed in v1.2: the fallback seed depends only on the commit, which the
+  miner knows before sending the mint, so in v1.1 a miner could pick, among finished locks, one whose
+  fallback draw was rare and then hope that **nobody at all** revealed the token for 27.3 hours (core review
+  L-1). Since v1.2 a token revealed through the fallback path draws nothing: it renders the base value of
+  every trait slot (section 16.2). The fallback can only be worse than or equal to any real draw, so there
+  is nothing to select and nothing to wait for; the fallback seed still appears on the screen and in the
+  dump as data.
 - Residual choice 2 (block builder): whoever builds block `B + 1` can grind its hash (for example through
   the extra-data field) and so choose the seed of the token minted in block `B`. A miner who is, or pays, a
-  block builder can pick traits. Ordinary miners cannot. See section 26, point 1.
+  block builder can pick traits. Ordinary miners cannot. Accepted by the owner (section 22.1, R1); see
+  also section 26, point 1.
 
 ---
 
@@ -900,9 +970,7 @@ _fund(from, amount):                             // every ETH inflow, at the mom
 
 receive():
     if msg.sender == POOL_MANAGER or msg.sender == WETH: return        // accounted by the code that asked for it
-    _fund(msg.sender, msg.value)
-    if !launched and msg.sender == COLLECTION and gasleft() ≥ OPEN_GAS_FLOOR:
-        try this.openPool() {} catch {}          // lazy opening, section 15.3
+    _fund(msg.sender, msg.value)                                       // nothing else: no call, no gas test
 ```
 
 Inflows: (1) mint ETH pushed by the collection; (2) trade fees; (3) ERC-2981 royalties — marketplaces pay
@@ -910,11 +978,23 @@ the hook; ETH lands in `receive()`, WETH is converted by `unwrapRoyalties()`; (4
 The 25 / 75 split applies to every inflow in both phases; the project share is claimable at any time,
 before and after the opening.
 
-`receive()` MUST NOT revert for any sender or amount (short of running out of gas). The **only** external
-call it may make is the guarded self-call above; whatever happens inside it — gate not reached, collection
-view reverting, PoolManager already unlocked, re-entrancy lock held, out of gas — MUST leave the ETH
-accounted and no other state changed. (v1 said "no external calls"; changed by owner decision, see
-`SPEC_CHANGES.txt` C-1 / I-5.)
+`receive()` MUST NOT revert for any sender or amount (short of running out of gas) and MUST NOT make any
+external call. It never opens the pool. (v1.1 had one guarded self-call here, the lazy opening behind
+`OPEN_GAS_FLOOR`; removed in v1.2 after market review M-1: under the Glamsterdam gas rules that Sepolia
+already runs the opening costs about three times the floor, so the attempt could only fail and burned up to
+759k gas of the minter's transaction.) Its cost is the same before the gate, at the gate and after it, and
+does not depend on the gas it is given: about 30–50k.
+
+**ETH between the gate and the opening.** "The phase" in this section is decided by `launched`, not by
+`totalMinted`. From the 1016th mint until `openPool()` has run, every inflow — further mints, royalties,
+gifts — is treated exactly as before the gate: 25 % to `projectDue`, 75 % to the launch reserve. There is
+no separate bucket and no branch for that window. `openPool()` then turns the **whole** reserve of that
+moment into liquidity, so `T = floor(reserve · 10¹⁸ / LAUNCH_PRICE)` holds for whatever amount has arrived,
+and the pool always opens at exactly `LAUNCH_PRICE`. This is the most conservative choice: it adds no
+state, no ETH waits in a queue that could not be spent (there is no pool to buy from), and a later opening
+only makes the pool deeper. Tested with several real mints, burns, claims, a gift and a royalty inside the
+window (`test_gate_lateOpeningTakesTheWholeReserve`, the gate invariants of `contracts/integration` and
+`contracts/market`).
 
 ```
 withdrawProject():   non-reentrant, anyone; amount = projectDue (revert NothingDue if 0); projectDue = 0;
@@ -959,16 +1039,18 @@ beforeAddLiquidity(…):       revert NotAllowed    (every call that reaches it)
 beforeRemoveLiquidity(…):    revert LiquidityLocked
 ```
 
-- **Who opens.** Anyone, by calling `openPool()`; the result does not depend on the caller. In addition the
-  hook tries it by itself whenever the collection pushes ETH while the pool is closed and at least
-  `OPEN_GAS_FLOOR` gas is left (15.2), so a threshold mint sent with enough gas opens the pool in the same
-  transaction and the opening time is the time of that mint. This is a convenience, not a guarantee: a
-  threshold mint sent with less gas mints normally and leaves the opening to the next mint with enough gas
-  or to a direct call. The gas floor exists so that an attempt that cannot succeed is not started (it would
-  burn the gas and still not open); see section 20 and threat A27.
-- **What the collection must provide for that** (normative for `Collection`, section 11.4): the hook push
-  forwards all remaining gas, and `totalMinted` already counts the token being minted when the push
-  happens. `Collection.totalMinted()` is a plain view and is not blocked by the collection's guard.
+- **Who opens.** Anyone, by calling `openPool()` once `Collection.totalMinted() ≥ TRADING_OPENS_AT`; the
+  result does not depend on the caller, who gains nothing. Nothing else opens the pool: no mint, no
+  transfer, no swap (v1.2; the lazy opening of v1.1 is removed). The 1016th mint is an ordinary mint. The
+  opening time is the time of the `openPool()` transaction; the launch fee decay (15.5) starts there. The
+  site shows an "open the pool" action from the gate on, and the project sends the call itself if nobody
+  else has; until then trading is closed and mints keep feeding the reserve (15.2).
+- **Gas.** `openPool()` is all-or-nothing: with too little gas it reverts and leaves no state. It needs
+  about 393k as a transaction under the current mainnet rules (section 20) and about three times that under
+  Glamsterdam pricing (the reviewer measured 1 453 650 gas, estimate 1 563 312, on live Sepolia); the caller simply sends enough.
+  No constant in the contracts depends on either figure.
+- **What the collection provides** (section 11.4): `Collection.totalMinted()` is a plain view, not blocked
+  by the collection's guard, and counts a token from the moment its mint pushes ETH to the hook.
 - **Price.** `LAUNCH_PRICE` is a constant: 0.000005 ETH per whole TOKEN. `INIT_SQRT_PRICE_X96 =
   floor(sqrt(floor(10¹⁸ · 2¹⁹² / LAUNCH_PRICE)))`. Nothing else depends on its value. The price does not
   depend on how much TOKEN NFT burns have already minted (owner decision OD-a, final).
@@ -1216,6 +1298,13 @@ weight exceeds it. The multipliers are odd, hence bijections on 16 / 8 bits: eve
 | Cursor | `(s[6] · 157) mod 256` | Block 141, Underline 56, Bar 33, Hollow 26 |
 | Prompt | `(s[7] · 157) mod 256` | `$` 102, `>` 56, `#` 36, `%` 26, `]` 18, `:` 10, `?` 8 |
 
+**Fallback rule (v1.2).** When `revealed` and `fallbackSeed` are both true, no slot is drawn: every slot
+takes its first value — Tier Slate, Readout Bits, Chrome Bare, Effect None, Polarity Normal, Cursor Block,
+Prompt `$` — whatever the seed is. The seed is still shown (seed line, slot matrix, dump) with the caption
+"fallback, commit only"; only the traits ignore it. Metadata reports these values. A token revealed from a
+block hash is unaffected: its look is byte-identical to v1.1. (The rule covers all seven slots, not only
+the tier, so that no slot is left to select on; core review L-1.)
+
 Clash rules, in this order; metadata reports the value after them: (1) Paper → Effect None, Polarity
 Normal; (2) Spectrum → Polarity Normal; (3) Reverse → Glow becomes None, CRT becomes Scanlines. Palettes,
 geometry and the four readouts are in `data/traits.js`, `generator.js` and `NOTES.txt`.
@@ -1259,13 +1348,14 @@ collection cannot send it.
 
 ### 16.6 Implementation and evidence
 
-- One contract, `Renderer`: 10 002 bytes of runtime code (limit 24 576), creation code 10 194 bytes plus one
+- One contract, `Renderer`: 9 994 bytes of runtime code (limit 24 576), creation code 10 186 bytes plus one
   constructor word. It needs Cancun (`MCOPY`) and nothing newer. Deployment used 2 218 333 gas on a local
   chain; at the ratio the other contracts showed on Sepolia (about 7×, roughly 1 580 gas per byte of code)
   expect about 15.6 million gas there.
 - `tokenURI` gas, section 20.4: about 0.53 M sealed, 0.6 to 1.6 M revealed; the base64 passes are most of it.
 - Vectors: `contracts/core/tools/gen_renderer_vectors.js` writes `contracts/core/test/fixtures/renderer.json`
-  from `generator.js` (739 tokens: every tier with every readout, every value of every slot on every tier,
+  from `generator.js` (864 tokens — the 739 of v1.1, of which the 733 non-fallback ones are unchanged to the
+  byte, plus 125 fallback tokens added in v1.2 whose seeds would draw every value of every slot: every tier with every readout, every value of every slot on every tier,
   every raw clash combination, all 217 levels, levels without a prime, token ids from 1 to 2²⁵⁶ − 1, date and
   block edge cases, sealed and fallback states, extreme seeds; for each the SHA-256 of the SVG and of the
   whole URI). `--check` fails if the committed file is stale.
@@ -1342,6 +1432,11 @@ interface ICollection /* is IERC721, IERC721Metadata, IERC2981, IERC4906 */ {
     function burnedInEpoch(uint256 epoch) external view returns (uint256);
     function hookDue() external view returns (uint256);
     function flushToHook() external;
+    // rent that could not be delivered (section 11.6, v1.2)
+    function owed(address account) external view returns (uint256);
+    function totalOwed() external view returns (uint256);
+    function withdrawOwed() external returns (uint256 amount);              // to msg.sender
+    function withdrawOwedTo(address to) external returns (uint256 amount);  // msg.sender's credit, to `to`
 
     // ---- wiring (immutables)
     function PRIMES() external view returns (address);
@@ -1361,6 +1456,8 @@ interface ICollection /* is IERC721, IERC721Metadata, IERC2981, IERC4906 */ {
     event Burned(uint256 indexed tokenId, address indexed owner, uint256 reward, uint256 rent);
     event HookFunded(uint256 amount);
     event HookDeferred(uint256 amount);
+    event RentDeferred(address indexed to, uint256 amount);                    // v1.2: credited instead of paid
+    event OwedWithdrawn(address indexed account, address indexed to, uint256 amount);   // v1.2
     event MetadataUpdate(uint256 _tokenId);                                    // ERC-4906, at every reveal
 
     error NotStarted();
@@ -1385,6 +1482,12 @@ interface ICollection /* is IERC721, IERC721Metadata, IERC2981, IERC4906 */ {
     error BadDeployment();
 }
 ```
+
+v1.2: `approve`, `transferFrom`, `safeTransferFrom(address,address,uint256)` and
+`safeTransferFrom(address,address,uint256,bytes)` keep their ERC-721 signatures (payable in the ABI) and
+revert `WrongPayment` when `msg.value != 0`. `claim`, `claimMany` and `burn` no longer revert
+`TransferFailed`: an owner that cannot receive ETH is credited (`RentDeferred`). No error was added or
+removed.
 
 `commitOf` returns the commit before the reveal; after the reveal an implementation MAY have overwritten it
 with the seed (then it returns 0). The site and tests take the commit from the `Mined` event.
@@ -1448,7 +1551,6 @@ interface IHook /* is IHooks, IUnlockCallback */ {
     function PROJECT() external view returns (address);
     function LAUNCH_PRICE() external view returns (uint256);
     function TRADING_OPENS_AT() external view returns (uint256);
-    function OPEN_GAS_FLOOR() external view returns (uint256);
     function CAP_DIVISOR() external view returns (uint256);       // 125
     function INIT_SQRT_PRICE_X96() external view returns (uint160);
 
@@ -1494,10 +1596,12 @@ Section 16.
 | `Collection` → `Hook` | plain ETH transfer, empty calldata, **all remaining gas**, return data ignored (`receive()`) | last interaction of every `mint`; `flushToHook()` | `mint`: amount moved to `hookDue`, `HookDeferred`, mint succeeds. `flushToHook`: `TransferFailed` |
 | `Collection` → `Hook` | `TOKEN()`, `COLLECTION()` | constructor only | `BadDeployment` |
 | `Collection` → `Token` | `mint(owner, reward)` | `burn`, when `reward > 0` | reverts the burn |
+| `Collection` → token owner | plain ETH transfer, all remaining gas | `claim`, `claimMany`, `burn` | credited: `owed`, `RentDeferred` (section 11.6) |
+| `Collection` → credited account or the address it names | plain ETH transfer, all remaining gas | `withdrawOwed`, `withdrawOwedTo` | `TransferFailed`, credit unchanged |
 | `Collection` → `Token` | `COLLECTION()`, `HOOK()` | constructor only | `BadDeployment` |
 | `Collection` → `Renderer` | `tokenURI(TokenData)`, `contractURI()` | views | propagates |
 | `Collection` → `Primes` | `extcodecopy`; `codehash` in the constructor | every lock check | `BadDeployment` |
-| `Hook` → `Collection` | `totalMinted()` | `openPool()` only (including every lazy attempt) | `TradingClosed` / the revert propagates; a lazy attempt swallows it |
+| `Hook` → `Collection` | `totalMinted()` | `openPool()` only | `TradingClosed` / the revert propagates |
 | `Hook` → `Token` | `launchMint(T)` once; `burn(amount)`; `balanceOf(hook)`; `transfer(POOL_MANAGER, amount)` | `openPool()`; every buyback | reverts the surrounding call (the in-swap buyback is skipped instead) |
 | `Hook` → `PROJECT` | plain ETH transfer | `withdrawProject()` | `TransferFailed` |
 | `Token` → `Hook` | `TOKEN()`, `COLLECTION()` | constructor only | `BadDeployment` |
@@ -1535,9 +1639,10 @@ changes is where the instance comes from.
 4. **Submit** `mint(level, serial, counter, n, k)` **from exactly the address the lock was derived for**
    (section 8.1; the solution record carries it) with `value = mintPrice()`, after a successful `eth_call`
    simulation. On `OneMintPerBlock`, `LevelTooLow` or `WrongPayment` (epoch boundary) keep the solution and
-   resubmit; it does not expire. Gas limit: the node's estimate; but while `totalMinted() ≥ 1015` and
-   `Hook.launched()` is false, estimate + 600 000 (section 20.1), so that the mint that reaches the gate
-   opens the pool.
+   resubmit; it does not expire. Gas limit: the node's estimate with the usual margin, for every mint
+   including the 1016th (v1.2: the "+600 000 near the gate" rule of v1.1 is withdrawn; no mint opens the
+   pool and no mint costs more because of the gate). The site offers `Hook.openPool()` as a separate
+   action while `totalMinted() ≥ 1016` and `Hook.launched()` is false.
 5. **Policy** (from A5, confirmed here): aim at `requiredBits()` with margin 0; never abandon or re-target
    a lock by itself when the level rises (changing jobs is the user's or the site's decision); hold finished
    solutions and submit when valid — a held solution of level `b` is "waiting" while `240·b <
@@ -1606,10 +1711,11 @@ state (or a fresh deployment); they cannot all be minted in one.
   → fee 0.05 ETH; 0.01 ETH exact out → gross 0.010526315789473685, fee 0.000526315789473685; pool delivered
   0.519455 ETH → fee `ceil(0.519455e18 · 500 / 10000)`.
 - Hook: fork tests against mainnet, covering every row of section 15.5, the gate, both buyback limits,
-  `openPool` (direct, lazy, lazy with too little gas, rounding fuzz, hijack attempts) and each revert of
+  `openPool` (direct, with too little gas, after several pushes past the gate, rounding fuzz, hijack attempts; that no push opens the pool at any gas limit) and each revert of
   15.3. Opening check values without burns: reserve 1 536 606 000 000 000 000 wei, project share
   512 202 000 000 000 000 wei, `T` = 307 321.2·10¹⁸.
-- Integration (not written yet, section 25): the three real contracts together through mint 1016.
+- Integration (`contracts/integration`): the three real contracts together through mint 1016 and beyond, with
+  real locks; the window between the gate and `openPool()`; the credit ledger with a vault that refuses ETH.
 
 ---
 
@@ -1635,11 +1741,15 @@ see the adjustments below the table.
 | `mint` 256 bits (probe) | 668 015 | about 650k |
 | first mint of an epoch (42 bits) | 278 290 | +25k |
 | failing `mint` (`OneMintPerBlock`, `WrongPayment`, `LevelTooLow`) | 25 142 – 26 583 | 25–30k |
-| `claim` (later / first claim of a token) | 45 859 / 62 959 | 45–60k |
-| `claimMany`, 3 ids (2 paid) | 87 576 | |
-| `burn` (owner already holds TOKEN, with rent / own epoch, no rent / first TOKEN of the owner, with rent) | 79 075 / 103 961 / 113 275 | 90–110k |
-| `reveal` (`BLOCKHASH` / history contract) | 39 056 / 46 239 | 45–50k |
-| `flushToHook` | 106 209 | |
+| `claim` (later / first claim of a token) | 45 882 / 62 982 | 45–60k |
+| `claimMany`, 3 ids (2 paid) | 87 622 | |
+| `burn` (owner already holds TOKEN, with rent / own epoch, no rent / first TOKEN of the owner, with rent) | 79 111 / 103 959 / 113 311 | 90–110k |
+| `reveal` (`BLOCKHASH` / history contract) | 39 078 / 46 261 | 45–50k |
+| `flushToHook` | 106 231 | |
+
+(v1.2 figures. Every `mint` row is unchanged to the gas unit from v1.1: the no-value overrides and the credit
+ledger are not on the mint path. `claim` / `burn` gained 23–46 gas for the `payOrCredit` branch. A payment
+that ends as a credit costs about 45k more: two fresh storage slots and the event.)
 
 "Probe": no discrete log of 80 bits or more can be solved in a test run, so the mint is measured with a
 harness that runs the complete real check on an order-only vector with a random full-length `k` and only
@@ -1654,25 +1764,29 @@ locks; transaction gas, mainnet fork; the Sepolia fork with the testnet variants
 
 | Situation | Gas of the mint |
 |---|---|
-| mint #1 (epoch 0, 40-bit lock) | 294 650 |
-| mint #601 (epoch 6, 50-bit lock; pool closed, lazy attempt refused with `TradingClosed`) | 274 097 |
-| mint #1016 that opens the pool (lazy opening succeeds) | 631 329 |
-| lowest gas limit with which mint #1016 succeeds — the pool stays closed | 244 893 |
-| lowest gas limit with which mint #1016 opens the pool | 748 000 |
-| `openPool()` called directly after the gate | 393 288 |
+| mint #1 (epoch 0, 40-bit lock) | 289 152 |
+| mint #601 (epoch 6, 50-bit lock) | 268 599 |
+| mint #1016 (reaches the gate; the pool stays closed) | 277 708 |
+| mint #1017 (first of epoch 7: epoch 6 joins; pool still closed) | 297 836 |
+| lowest call gas with which mint #1016 succeeds | 228 601 |
+| `openPool()` called after the gate | 393 320 |
 
-Between the two limits every gas limit gives a successful mint whose ETH reaches the hook and a pool that
-stays closed: the floor makes the lazy attempt all-or-nothing, there is no limit at which a mint fails
-because of it (`test_gate_estimatedGasMintLeavesThePoolToOpenPool`). A refused lazy attempt before the gate
-costs about 7k and happens only when the mint reaches the hook with at least `OPEN_GAS_FLOOR` gas left.
+(v1.2. In v1.1 mint #1016 cost 631 329 when it opened the pool, and every mint before the gate paid about
+5.5k for a refused opening attempt; both are gone.) A mint at or after the gate costs what its neighbours
+cost. For every gas limit from the lowest one upwards the mint succeeds, the hook is paid, nothing is
+deferred and the pool stays closed; the gas used does not depend on the limit
+(`test_gate_mintGasDoesNotDependOnTheGate`, `test_audit_gate_gasSweep_realCollection_noHalfState`: a sweep
+from 150k to 3 M in 10k steps).
 
-**Gas limit for mints near the gate** (miner, section 18.4): `eth_estimateGas` returns the smallest limit
-with which the transaction succeeds, and a mint succeeds without opening the pool. A sender that wants its
-mint to open the pool MUST set the limit explicitly: estimate + 600 000 whenever
-`totalMinted() ≥ TRADING_OPENS_AT − 1` and `Hook.launched()` is false (measured: 245k is enough for the
-mint, 748k opens the pool; unused gas is refunded). The opening itself needs about 358k as an inner call;
-63/64 of the 500 000 floor is 492k. If a future fork reprices the opening above that, the lazy attempt
-fails harmlessly and `openPool()` is called directly.
+**No gas-dependent constant.** After v1.2 no constant in `Collection`, `Hook` or `Token` is an amount of
+gas, and none of them reads `gasleft()` to decide anything. Every ETH transfer forwards all remaining gas.
+The only place where gas decides an outcome is the EVM's own 63/64 rule around the in-swap buyback's `try`
+(section 15.6: a swap sent with too little gas skips the buyback instead of failing), which holds under any
+pricing. The figures of this section are measurements under the current mainnet rules, not parameters.
+Sepolia already runs the Glamsterdam repricing (state creation at about 1 530 gas per new state byte): there
+the same calls cost several times more (reviewer's figures: `openPool()` 1.45 M, a mint about 0.85–0.9 M, deployment of the
+five contracts about 88–92 M in total), and nothing in the contracts needs to change for it. Senders use the
+node's estimate.
 
 ### 20.2 Lock check alone (prototype, unchanged from v1)
 
@@ -1700,21 +1814,26 @@ refund.
 
 | Call | Gas |
 |---|---|
-| sell exact TOKEN in, first trade of the block, buyback spends the cap | 250 299 |
-| buy exact ETH in, first trade of the block, buyback to the price limit | 192 395 |
+| sell exact TOKEN in, first trade of the block, buyback spends the cap | 250 277 |
+| buy exact ETH in, first trade of the block, buyback to the price limit | 192 373 |
 | sell exact TOKEN in, no buyback | 114 025 |
 | sell exact ETH out, no buyback | 114 870 |
 | buy exact TOKEN out, no buyback | 121 352 |
 | buy exact ETH in, no buyback | 114 893 |
-| `buyback()` | 119 585 |
-| `openPool()`, direct call (collection double) | 391 146 |
+| `buyback()` | 119 563 |
+| `openPool()`, direct call (collection double) | 391 124 |
 
 (Re-measured after the pool-relative cap replaced the constant: the cap costs one division, the figures
 moved by well under 1 %.) With the real contracts wired together on the mainnet fork, as transactions
-including the 21 000 (`contracts/integration`, `test_gas_fullFlows`): buy exact ETH in with buyback
-208 210, second buy in the block 139 931, sell exact TOKEN in 139 801, `buyback()` 139 849,
-`openPool()` 393 288, `withdrawProject()` 85 015, rent `claim` 68 020, NFT `burn` with rent and TOKEN mint
-101 012; testnet only: `TestnetHook.sweep()` 143 592, `TestnetCollection.sweep()` 30 926.
+including the 21 000 (`contracts/integration`, `test_gas_fullFlows`, v1.2): buy exact ETH in with buyback
+208 384, second buy in the block 139 974, sell exact TOKEN in 139 008, `buyback()` 140 853,
+`openPool()` 393 320, `withdrawProject()` 85 032, rent `claim` 68 043, `claimMany` of 3 tokens (3 transfers)
+137 570, NFT `burn` with rent and TOKEN mint 101 006; testnet only (local layer): `TestnetHook.sweep()`
+143 609, `TestnetCollection.sweep()` 30 908.
+
+Deployed code (v1.2, runtime / creation bytes; limit 24 576 / 49 152): `Collection` 15 392 / 17 539,
+`TestnetCollection` 15 692 / 17 915, `Hook` 18 072 / 19 182, `TestnetHook` 20 214 / 21 423, `Token`
+5 418 / 7 718, `Renderer` 9 994 / 10 186, Primes 6 945.
 
 A buyback adds roughly 70–135k gas to the swap that carries it; the `try` wrapper about 3k. Not measured:
 `unwrapRoyalties()` alone, and anything through Uniswap's Universal Router.
@@ -1722,21 +1841,21 @@ A buyback adds roughly 70–135k gas to the swap that carries it; the `try` wrap
 ### 20.4 Renderer (measured)
 
 `tokenURI` is a view, so nobody pays for it; what matters is the gas cap a node puts on `eth_call`. Measured
-in `contracts/core` (`test_renderer_gas_*`, `snapshots/Renderer.json`) over the 739 vectors, as the gas of
+in `contracts/core` (`test_renderer_gas_*`, `snapshots/Renderer.json`) over the 864 vectors, as the gas of
 the call plus 21 000 and the calldata. The spread inside a tier comes from the readout and the seed (how
 many marks are lit), not from the palette.
 
 | Token | Lightest vector | Heaviest vector |
 |---|---|---|
 | sealed | 532 136 | 604 089 |
-| Slate | 615 201 | 1 554 223 |
-| Phosphor | 729 580 | 1 183 047 |
-| Amber | 733 071 | 1 221 314 |
-| Paper | 636 759 | 1 525 187 |
-| Cobalt | 735 544 | 1 145 089 |
-| Spectrum | 659 692 | 1 636 296 |
+| Slate | 611 943 | 1 554 198 |
+| Phosphor | 729 555 | 1 183 022 |
+| Amber | 733 046 | 1 221 289 |
+| Paper | 636 734 | 1 525 162 |
+| Cobalt | 735 519 | 1 145 064 |
+| Spectrum | 659 667 | 1 636 271 |
 
-Worst case found: 1 636 296 (Spectrum, Bits readout with all 256 bits lit, CRT effect, bar chrome, a
+Worst case found: 1 636 271 (Spectrum, Bits readout with all 256 bits lit, CRT effect, bar chrome, a
 78-digit token id, level 256). `contractURI`: 33 380. The returned URI is 7 to 16 KB. About three quarters
 of the gas is the two base64 passes (the SVG, then the JSON that contains it).
 
@@ -1919,9 +2038,9 @@ the rule now (section 15.6).
 | A7 | **Griefing one-mint-per-block** (occupy blocks so others revert) | Same premium: each occupied block costs a valid lock at the rising level plus the mint price. Victims lose only a cheap revert and resubmit; their solutions stay valid. Miners should simulate before sending |
 | A8 | **Epoch-boundary sniping** (price doubles; rent starts) | Timing has value and cannot be removed while solutions never expire; the burst premium applies. Accepted (plan decision) |
 | A9 | **Sybil lottery at the floor** (cheap tickets, wait for relief) | Relief is at most 2 bits and only after 60 idle minutes; above the floor waiting buys 0.25 bit per minute for everybody equally |
-| A10 | **Seed grinding / waiting for a rare character** | Section 13.5: impossible for ordinary miners; two residual cases stated (27-hour fallback; block builder) |
+| A10 | **Seed grinding / waiting for a rare character** | Section 13.5: impossible for ordinary miners. The 27-hour fallback is closed in v1.2 (a fallback token draws no trait, 16.2). The block builder case remains and is accepted: 22.1, R1 |
 | A11 | **Forcing the fallback seed** | Fallback only after 8191 blocks by block arithmetic; a failed history read inside the window reverts |
-| A12 | **Reentrancy on ETH flows** | `mint`, `claim`, `claimMany`, `burn`, `reveal`, `flushToHook` and the hook's public functions are non-reentrant (transient flag); state is final before any external call; tokens are minted without receiver callbacks; the hook's `receive()` makes one guarded self-call (the lazy opening), which reaches only the collection's `totalMinted()` view, the token and the PoolManager — no user-controlled code; a failing hook transfer is deferred, a failing payout reverts only its own call. A re-entrant `PROJECT` cannot re-enter the hook's functions; it may trade in the pool while being paid, with the hook's state already final |
+| A12 | **Reentrancy on ETH flows** | `mint`, `claim`, `claimMany`, `burn`, `reveal`, `flushToHook`, `withdrawOwed`, `withdrawOwedTo` and the hook's public functions are non-reentrant (transient flag); state is final before any external call; tokens are minted without receiver callbacks; the hook's `receive()` makes no external call at all (v1.2); a failing hook transfer is deferred, a failing rent payment is credited to the owner (11.6), a failing withdrawal or project payout reverts only its own call. A re-entrant `PROJECT` cannot re-enter the hook's functions; it may trade in the pool while being paid, with the hook's state already final |
 | A13 | **Rounding in rent** | All divisions floor in the contract's favour; invariant 11.5 with fuzz; dust stays |
 | A14 | **Rent theft through transfer tricks** | Rent is keyed to the token, paid to the current owner, cursor updated before the transfer of ETH |
 | A15 | **Unbounded TOKEN minting** | Only `Collection.burn` mints, at most 1000 per burned token, and the hook once at the opening (`launchMint`, enforced in the token); no minter list |
@@ -1936,16 +2055,55 @@ the rule now (section 15.6).
 | A24 | **Level beyond the table** | The floor is capped at `MAX_BITS`; a controller level above 256 bits simply waits for decay. Unreachable in practice |
 | A25 | **TOKEN from burns sold into the fresh pool** (found by the market implementer) | `LAUNCH_PRICE` is fixed whatever amount burns have minted; the opening pool holds 1.54 ETH. Up to 1 015 000 TOKEN can exist at the opening; the worst case for the pool is 681 625 TOKEN burned *at* the gate, whose sale removes 69 % of the pool's ETH (section 21.6). Handling: accepted and documented (OD-a). The ETH is protocol-owned, nobody's deposit; early burning partly feeds the reserve and only pays above 2.87 × `LAUNCH_PRICE`; a dump in the opening block pays the 50 % fee, three quarters of which is spent on buyback. Closing burns before the gate would not touch the worst case |
 | A26 | **Front-running a large public queue across blocks** (demonstrated by the market implementer) | Buy, hold through the buyback's 1 %-per-block purchases, sell. Profitable only when the queue exceeds 5.26 % of the pool's ETH; the gain is a fraction of the queue (section 21.7) and comes out of the buyback's own ETH. Mint income cannot build such a queue; the launch fee does, once. No long-run price reference exists (a TWAP would be new state and code). Accepted; this is what a rule-bound public buyback is |
-| A27 | **Lazy opening and gas** | The threshold mint opens the pool only if it arrives at the hook with ≥ `OPEN_GAS_FLOOR` gas; otherwise it mints normally and anyone opens later. A node's gas estimate is the *smallest* limit that succeeds, i.e. one that does not open; the miner adds gas near the gate (section 20.1). Whoever opens chooses the opening second, but the 50 % fee of the opening block is caller-independent and a buyer in it ends 18–50 % down even after the buyback (21.7). The attempt cannot fail the push or leave a half-open pool |
+| A27 | **Pool opening and gas** (market review M-1) | v1.1 tried the opening inside the threshold mint behind a 500 000 gas floor; under Glamsterdam pricing the opening costs about three times that, so the attempt could never succeed and burned up to 759k gas of a mint. Closed in v1.2 by removing the lazy opening: `receive()` is accounting only, `openPool()` is the only way, permissionless and all-or-nothing in gas, and no constant depends on a gas amount (20.1). Whoever opens chooses the opening second, but the 50 % fee of the opening block is caller-independent and a buyer in it ends 18–50 % down even after the buyback (21.7). Nobody can prevent the opening (anyone can call) and delaying it only deepens the pool (15.2) |
 | A28 | **A buyback that blocks a swap** (found by fuzzing) | In `afterSwap` the PoolManager may not hold the TOKEN the buyback bought, or a stale `sync` makes the native settle revert. The in-swap buyback is a self-call in `try`; a failure is undone and skipped (15.6) |
 | A29 | **Lying or broken collection address** | The hook trusts `COLLECTION` for one number (`totalMinted()` in `openPool`) and the token trusts it as unlimited minter. A reverting collection only delays the opening; after the opening the hook never calls it. The defence is deployment: section 27 and the constructor cross-checks of `Token` and `Collection` |
 | A30 | **Uniswap protocol fee** | Governance can add up to 0.1 % per direction on any pool, also on buyback swaps. Nothing breaks. Not preventable |
 | A31 | **Fee on a partial fill** | Exact-ETH swaps stopped by the swapper's own price limit still pay the fee on the specified amount (15.5). Documented for integrators |
-| A32 | **Stuck value** | ETH reaching the hook outside `_fund`, ERC-20s sent to either contract, `donate()` to the pool, ETH attached to the payable ERC-721 functions: all stay for ever. No sweep on mainnet by design |
+| A32 | **Stuck value** | ETH reaching the hook outside `_fund`, ERC-20s sent to either contract, `donate()` to the pool: all stay for ever. No sweep on mainnet by design. ETH attached to the payable ERC-721 functions is refused since v1.2 (`WrongPayment`, 11.5) |
 | A33 | **Dust queue** | No minimum budget: 1 wei in the queue makes the next eligible swap carry a buyback (+80–135k gas for that swapper). Costs the griefer gas each block; a minimum would be a new frozen number. Accepted |
 | A34 | **Testnet variant on mainnet** | `TestnetCollection` and `TestnetHook` revert in the constructor on chain id 1; the mainnet bytecode contains no sweep selector (checklist 27.5) |
 | A35 | **Fixed cap against a growing pool** | A constant cap would shrink relative to the pool (0.04 ETH: 2.6 % at the opening, 0.04 % in epoch 10) and from epoch 13 could not spend even the mint income (21.7). Closed by OD-b: the cap is 1/125 of the pool's ETH at the block-start price and grows with the pool |
 | A36 | **Forcing a deferral by gas limit** | Not possible (11.4) |
+| A37 | **Owner that cannot receive ETH** (core review L-3) | In v1.1 such an owner could not `claim` or `burn`, and one such token blocked a `claimMany` batch. Closed in v1.2: the rent is credited (`owed`) and withdrawn later by the same address, to itself or to an address it names (11.6); invariant 11.5 counts the credits |
+| A38 | **Selecting a lock by its fallback draw** (core review L-1) | Closed in v1.2: a fallback reveal draws nothing (16.2) |
+| A39 | **Front-running the hook's CREATE2 transaction** (market review L-2) | Fails closed: the identical hook appears at the planned address, the deployer's own transaction fails, the script stops and a new plan is made (27.4). Costs one transaction; cannot produce a wrong wiring. Mainnet: send through a private endpoint |
+
+### 22.1 Accepted risks (owner decisions after the reviews)
+
+These three findings are **accepted as they are**; no code was changed for them. The numbers are the
+reviewers' (`docs/AUDIT_CORE.txt`, `docs/AUDIT_MARKET.txt`), reproduced by the tests named.
+
+- **R1 — The builder of block `B + 1` chooses the seed of a token minted in block `B`** (core M-1; art and
+  rarity only, no ETH at risk). `seed = H(TAG_SEED, commit, blockhash(B + 1))`; the commit is public once
+  the mint is in the mempool, and the builder of the next block can vary its header and recompute until the
+  result suits. Spectrum is 327 / 65 536 = 0.5 %, so about 200 header variants are enough (the PoC needed
+  231 candidate hashes: `test_audit_poc_blockBuilderChoosesRarestTier`); a chosen value in all seven slots
+  is a few thousand tries. Two or three builders build most mainnet blocks, so a miner who is a builder, or
+  pays one, can pick the rarest tier for every token they mint while every other miner gets 0.5 %; the same
+  party can deny a rare outcome to somebody else's token. There is no cheap complete fix with `BLOCKHASH`
+  (hashing several later blocks does not help: the builder of the last one still chooses). Consequence for
+  wording: the site and the miner documentation MUST NOT call the seed "unpredictable" or the tiers "fair"
+  without this qualification. Rarity is decoration; nothing in the economy reads it.
+- **R2 — A large buyback queue can be captured across blocks** (market L-1; threat A26). Inside one block
+  the two limits hold: a buy / buyback / sell sandwich lost at least 7 % of the stake in 1 000 fuzz runs
+  (stakes 0.001–50 ETH, queues 0.01–100 ETH; `testFuzz_audit_buyback_sameBlockSandwichLoses`). Across
+  blocks the buyback follows whatever price each block starts at: with a 6 ETH pool, a 0.06 ETH queue (1 %)
+  and a 3 ETH stake over 20 blocks the attacker loses 0.203 ETH; with a 3 ETH queue (50 %) and the same
+  stake over 200 blocks the attacker gains 1.444 ETH, 48 % of the queue
+  (`test_audit_buyback_crossBlockPump_quantified`). The gain comes out of the queue — ETH that was meant to
+  be burned into price — never out of a user's balance. With the 50 % opening fee, 4 ETH of buys in the
+  first minute queue 1.5 ETH against a 1.54 ETH pool, so "queue > 5.26 % of the pool" is the normal state
+  right after the opening. Consequence for wording: the queue MUST NOT be described as guaranteed price
+  support.
+- **R3 — Payers that forward only the 2 300-gas stipend cannot pay the hook** (market L-4). The hook is the
+  ERC-2981 royalty receiver and its `receive()` writes two storage slots and emits an event. A marketplace
+  or splitter that pays with Solidity `transfer` / `send` reverts there; depending on the payer the sale
+  fails or the royalty is skipped. Payers using `call` (Seaport and similar) work, and so do WETH royalties
+  through `unwrapRoyalties()`: the real WETH9 `withdraw`, itself a 2 300-gas transfer, is fine because
+  `receive()` returns at once for WETH (`test_audit_receive_needsMoreThanTheStipend`,
+  `test_audit_fork_unwrapRoyalties_realWeth_2300Stipend`). Rule for integrators: **royalties must be sent
+  with `call` or as WETH.**
 
 Out of scope here: the renderer's art data; marketplace behaviour; an external audit (the plan requires one
 before mainnet).
@@ -2041,6 +2199,19 @@ Nothing in the contracts needs to change for high levels; only the miner's point
 | Progress persisted by `root` | Job keyed by `(chainId, collection, miner, level, serial)`, points by `root` | N-2 |
 | No testnet rules | Sections 27 and 28 | owner decision |
 
+### From SPEC v1.1 (v1.2, after the security reviews)
+
+| v1.1 | v1.2 | Reason |
+|---|---|---|
+| Hook `receive()` tries `openPool()` when the collection pushes with ≥ `OPEN_GAS_FLOOR` gas | `receive()` is accounting only; `openPool()` is the only way; `OPEN_GAS_FLOOR` removed | market M-1 |
+| ETH after the gate: could open the pool in the same push | Treated as before the gate (25 / 75 into project share and reserve) until `openPool()` | follows from the removal; most conservative |
+| A fallback reveal draws traits from the fallback seed | It draws nothing: base value in every slot | core L-1 |
+| `approve` / `transferFrom` / `safeTransferFrom` accept ETH (lost) | Revert `WrongPayment` with value | core L-2 |
+| `claim` / `claimMany` / `burn` revert `TransferFailed` when the owner refuses ETH | Credit ledger (`owed`, `withdrawOwed`, `withdrawOwedTo`) | core L-3 |
+| Miner adds 600 000 gas near the gate | Withdrawn | market M-1 |
+| `MINT_START` defaults to now + 1 h on every chain | Required on chain id 1 | market L-3 |
+| Checklist 27.5 only on the simulation | Also against chain state after the broadcast (`verify()`) | market L-3, I-6 |
+
 ---
 
 ## 25. Not verified
@@ -2054,12 +2225,13 @@ WETH address was exercised by `unwrapRoyalties()` on the fork. Collection gas is
 
 Still not verified:
 
-- **The two real contracts together.** `contracts/core` tests run against a hook and token double;
-  `contracts/market` tests run against a collection double. No test deploys `Collection`, `Token` and
-  `Hook` together, mints to 1016 and opens the pool. In particular the lazy opening inside a real
-  `Collection.mint`, the gas figures of section 20.1's adjustment table, and the `eth_estimateGas` behaviour
-  described there (argued from the 63/64 rule, not executed) are unverified. An integration test project is
-  required before any deployment (section 27.1).
+- **The real contracts together: verified since v1.1** (`contracts/integration`): `Collection`, `Token` and
+  `Hook` are deployed together by the deployment library itself, minted to 1016 and beyond with real locks,
+  and the pool is opened with `openPool()`, on a local chain and on forks of mainnet and Sepolia. The gas
+  figures of section 20.1 are measured there.
+- **Glamsterdam gas rules.** Forge executes the current mainnet rules. The repriced figures quoted in
+  sections 15.3 and 20.1 are the market reviewer's (simulation and Sepolia), not re-measured here. v1.2
+  removes every dependence of the contracts on them.
 - **Deployment procedure** of section 27: executed by `contracts/integration` on a local chain (broadcast),
   and simulated against forks of Sepolia and mainnet with the real PoolManager and WETH; never sent to a
   public network. The Sepolia PoolManager and WETH addresses were read from the Uniswap deployments pages
@@ -2138,7 +2310,7 @@ Still open from v1:
 4. **Frozen economy numbers:** trade fee 5 %, project share 25 %, buyback shift 1 % per block. Final unless
    the owner says otherwise before mainnet.
 5. **Immutable renderer.** Written for the approved "Terminal" art (section 16). "JS and Solidity output
-   identical on a large seed set" is met in the tests (739 vectors) and is checked again on the deployed
+   identical on a large seed set" is met in the tests (864 vectors) and is checked again on the deployed
    contract by the deploy script. Still the owner's to decide: the description text and whether
    `contractURI` should carry an image or a link (it has neither).
 6. **Idle relief** (two bits after an idle hour): kept.
@@ -2164,8 +2336,8 @@ and simulated against forks of Sepolia and mainnet; it has not been sent to any 
 2. An integration test in that project with the three real contracts: deploy as below on a fork, mint to
    1016 with real locks solved by the project's miner at the levels the collection demands
    (`START_BITS = LAUNCH_BITS = 40`, so 40 to 50 bits), check the reserve to the wei (1.536606 ETH without
-   burns), the lazy opening with and without enough gas, `eth_estimateGas` for the threshold mint, a burn
-   before and after the opening, a swap of each kind, a buyback, `withdrawProject`. (Done: 21 scenarios on
+   burns), that no mint opens the pool at any gas limit, `openPool()` right after the gate and after
+   several more mints and burns, a burn before and after the opening, a swap of each kind, a buyback, `withdrawProject`. (Done: 21 scenarios on
    each of four layers plus invariants. A deferred hook share cannot be produced with the real hook, whose
    `receive()` never reverts; `flushToHook` after a forced deferral is tested in `contracts/core` with a
    failing hook double.)
@@ -2211,7 +2383,13 @@ mined and checked.
 | 7 | — | post-deployment checklist (27.5) | |
 
 There is no step after 6: no `launch`, no ETH from the deployer, no ownership to renounce. Minting opens at
-`MINT_START`; the pool opens when token 1016 exists.
+`MINT_START`; the pool opens when token 1016 exists and anyone has called `openPool()`.
+
+**`MINT_START` (v1.2).** On chain id 1 the script refuses to run unless `MINT_START` is set explicitly (a
+unix time) and refuses `MINT_START_DELAY`; there is no default. A silent "now + 1 h" would be wrong for a
+launch, and if the broadcast were delayed past it the `Collection` constructor would revert after `Hook`
+and `Token` had been paid for. The script prints a warning when the value is less than 24 h ahead (26.2).
+On Sepolia and anvil the default stays now + `MINT_START_DELAY` (3600 s).
 
 If any transaction fails or is replaced, **stop**: the nonces no longer match the predictions. Start again
 from step 3 with the new nonces (Primes and Renderer can be reused). An abandoned hook is inert — its
@@ -2242,15 +2420,44 @@ It prints the hook address, the salt and the init-code hash; it sends nothing an
 code contains the constructor arguments and the compiler output, so **the salt must be mined again whenever
 any argument, the deployer nonce plan, or the compiled bytecode changes**. The deploy script of
 `contracts/integration` runs the same search itself, on the init code it is about to send, so the two can
-never disagree; `MineSalt.s.sol` remains for checking a salt by hand. The salt is not secret; anyone sending the same calldata to the
-CREATE2 deployer first only deploys our hook for us at the same address.
+never disagree; `MineSalt.s.sol` remains for checking a salt by hand.
+
+**Front-running the hook transaction (fails closed; market review L-2).** The salt is not secret and
+`salt ‖ initCode` sent to the public factory is visible in the mempool. Whoever sends the same calldata
+first deploys the identical hook at the planned address — harmless for the wiring, since the address commits
+to the init code and so to every constructor argument. But the deployer's own transaction then hits a
+CREATE2 collision and fails, consuming the gas given to it (on Sepolia the hook transaction carried a
+47.5–50.3 M gas limit: up to about 0.05 ETH per gwei for the deployer, about 0.032 ETH per gwei for the
+griefer), forge stops, and a re-run is refused with "plan: the hook address already has code". Nothing
+half-wired can result: `Token` and `Collection` are simply not deployed. Recovery: run the script again with
+`PRIMES` and `RENDERER` set to the contracts already deployed; the new nonces give new predicted addresses,
+a new salt and a new hook address; the front-run hook stays behind, inert for ever (its `COLLECTION` has no
+code, so `openPool()` can never succeed). To avoid it on mainnet, send the deployment through a private
+transaction endpoint and keep `--slow`. The script prints this note before it broadcasts
+(`test_audit_deploy_frontRunHookCreate2`).
 
 ### 27.5 Post-deployment checklist
 
 Every line must pass before the addresses are published. Points 1 to 6, 8 and 9 are assertions of the
-deploy script (`Deployer._checklist`): it runs them on the simulated deployment before anything is
-broadcast, so a deployment that would fail the checklist is never sent. The explorer verification of
-point 1 and point 7 are done by hand.
+deploy script (`Deployer._checklist`). They are run **twice** (v1.2):
+
+- **Before the broadcast**, on the simulated deployment, in the strict form below, so a deployment that
+  would fail the checklist is never sent.
+- **After the broadcast**, against chain state:
+  `forge script script/Deploy.s.sol --sig "verify()" --rpc-url <url>` (no key, no `--broadcast`). It reads
+  `deployments/<chain id>.json`, and `Deployer._verifyDeployed` checks that every address has code; that
+  the hook is at the CREATE2 address of the init code rebuilt from this checkout's artifact and the
+  manifest's arguments and salt (so the hook on chain is that artifact with those arguments, whoever sent
+  it); that the creation-code hashes of the manifest are those of this checkout; that `Token` and
+  `Collection` are the `CREATE` addresses of the deployer at the planned nonces; and then the whole
+  checklist on the deployed contracts. On success it writes `deployments/<chain id>.verified.json`. Two
+  points are relaxed on chain, because anyone can act between the broadcast and the verification: point 6
+  requires consistent books (`queue() == 0`, balance ≥ reserve + project share, no fees, nothing spent or
+  burned) instead of empty ones — 1 wei sent to the hook must not fail an honest verification — and the
+  "nothing minted yet" lines of points 5 and 6 and the dry run of point 9 apply only while `MINT_START` is
+  still ahead. **The addresses are published only after `verify()` has passed.**
+
+The explorer verification of point 1 and point 7 are done by hand.
 
 1. **Code.** Runtime code hash of `Primes`, `Renderer`, `Hook`, `Token`, `Collection` equals the hash
    computed from the recorded artifacts (immutables substituted). The renderer is also compared with the JS
@@ -2268,7 +2475,8 @@ point 1 and point 7 are done by hand.
 5. **Parameters.** `START_BITS`, `LAUNCH_BITS`, `MINT_START`; `levelState() == (240·LAUNCH_BITS, MINT_START,
    0)`; `mintPrice() == 0.000069 ETH`; `totalMinted() == 0`; `primeOf(40)`, `primeOf(54) ==
    0x2957b14c85a63f`, `primeOf(256)` equal `curves/table.json`; `Hook.CAP_DIVISOR == 125`, `LAUNCH_PRICE ==
-   5·10¹²`, `TRADING_OPENS_AT == 1016`, `OPEN_GAS_FLOOR == 500000`, `feeAt(0) == 500`.
+   5·10¹²`, `TRADING_OPENS_AT == 1016`, `feeAt(0) == 500`; the hook's code does not contain the selector of
+   `OPEN_GAS_FLOOR()` (v1.2); `Collection.totalOwed() == 0` and `hookDue() == 0`.
 6. **Initial state.** `Token.totalSupply() == 0`, `launchMinted() == false`; `Hook.launched() == false`,
    `launchReserve() == queue() == projectDue() == 0`, `capNow() == 0`, `launchLiquidity() == 0`; the pool key is not initialised in the PoolManager
    (`getSlot0` returns a zero price); `openPool()` reverts `TradingClosed` in a simulation.

@@ -154,7 +154,7 @@ contract RendererTest is Base {
             assertEq(sha256(bytes(svg)), vSvgHash[i], string.concat(label, ": SVG differs from generator.js"));
             assertEq(bytes(uri).length, vUriLength[i], string.concat(label, ": URI length"));
             assertEq(sha256(bytes(uri)), vUriHash[i], string.concat(label, ": tokenURI differs from generator.js"));
-            if (d.revealed) assertEq(_pack(h.traits(d.seed)), vTraits[i], string.concat(label, ": traits"));
+            if (d.revealed) assertEq(_pack(h.traitsOf(d.seed, d.fallbackSeed)), vTraits[i], string.concat(label, ": traits"));
             else ++sealedCount;
         }
         assertGt(sealedCount, 10, "sealed vectors");
@@ -223,7 +223,7 @@ contract RendererTest is Base {
 
         uint256 a = 0;
         if (d.revealed) {
-            uint256[7] memory t = h.traits(d.seed);
+            uint256[7] memory t = h.traitsOf(d.seed, d.fallbackSeed);
             for (uint256 k = 0; k < 7; ++k) {
                 assertEq(vm.parseJsonString(json, _attr(json, k, "trait_type")), SLOT[k]);
                 assertEq(vm.parseJsonString(json, _attr(json, k, "value")), NAME[k][t[k]]);
@@ -278,6 +278,60 @@ contract RendererTest is Base {
         d.seed = bytes32(0);
         d.fallbackSeed = true;
         assertEq(r.tokenURI(d), a);
+    }
+
+    // ------------------------------------------------------------------------------------------ fallback (v1.2)
+
+    /// SPEC 13.5 / 16.3 (audit L-1): a fallback seed draws nothing. Whatever the seed, every slot has its base
+    /// value, while the same seed as a block hash seed draws as before.
+    function testFuzz_renderer_fallbackDrawsNothing(bytes32 seed) public view {
+        uint256[7] memory t = h.traitsOf(seed, true);
+        for (uint256 k = 0; k < 7; ++k) {
+            assertEq(t[k], 0, SLOT[k]);
+        }
+        assertEq(_pack(h.traitsOf(seed, false)), _pack(h.traits(seed)), "a block hash seed is not affected");
+    }
+
+    /// The whole output of a fallback token: Slate colours, base attributes, the seed still shown, and the
+    /// rarest raw draw of every slot ignored. The same seed without the flag is the Spectrum screen.
+    function test_renderer_fallback_rendersTheBaseScreen() public view {
+        uint256 seed = (_byteFor(0, 5) << 240) | (_byteFor(1, 3) << 232) | (_byteFor(2, 4) << 224)
+            | (_byteFor(3, 3) << 216) | (_byteFor(4, 1) << 208) | (_byteFor(5, 3) << 200) | (_byteFor(6, 6) << 192) | 0xabcdef;
+        IRenderer.TokenData memory d = _token(1016, bytes32(seed), true, 54);
+        string memory json = _json(r.tokenURI(d));
+        assertTrue(json.contains('{"trait_type":"Tier","value":"Spectrum"}'), "the raw draw is Spectrum");
+        assertTrue(json.contains('{"trait_type":"Chrome","value":"Double"}'));
+
+        d.fallbackSeed = true;
+        string memory svg = _checkJson(d);
+        json = _json(r.tokenURI(d));
+        for (uint256 k = 0; k < 7; ++k) {
+            assertTrue(
+                json.contains(string.concat('{"trait_type":"', SLOT[k], '","value":"', NAME[k][0], '"}')),
+                string.concat("base value of ", SLOT[k])
+            );
+        }
+        assertTrue(json.contains('{"trait_type":"Seed","value":"Fallback"}'));
+        assertTrue(svg.contains('fill="#14161a"'), "Slate ground");
+        assertFalse(svg.contains("#ff5c7a") || svg.contains("#0c0a13"), "no Spectrum colour");
+        assertTrue(svg.contains(">fallback, commit only</text>"), "seed line");
+        assertTrue(svg.contains(">00abcdef</text>"), "the dump still shows the seed");
+        assertTrue(svg.contains(">$ </text>") || svg.contains(">$</text>") || svg.contains("$ pq break"), "base prompt");
+    }
+
+    /// The fixture holds the v1.2 fallback vectors: more than a hundred, every one with no trait drawn.
+    function test_renderer_vectors_fallbackSet() public view {
+        assertGe(vTokenId.length, 864, "739 vectors of v1.1 and the fallback vectors of v1.2");
+        uint256 fallbackCount;
+        uint256 rawUpside;
+        for (uint256 i = 0; i < vTokenId.length; ++i) {
+            if (!vRevealed[i] || !vFallback[i]) continue;
+            ++fallbackCount;
+            assertEq(vTraits[i], 0, "a fallback vector with a drawn trait");
+            if (_pack(h.traits(vSeed[i])) != 0) ++rawUpside;
+        }
+        assertGe(fallbackCount, 130, "fallback vectors");
+        assertGe(rawUpside, 100, "fallback vectors whose raw draw is not the base screen");
     }
 
     function test_renderer_revealed_showsTheChainData() public view {

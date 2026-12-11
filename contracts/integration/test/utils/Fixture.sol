@@ -82,10 +82,12 @@ abstract contract Fixture is Test, Deployer {
     address internal alice = makeAddr("pquantum.integration.alice");
     address internal bob = makeAddr("pquantum.integration.bob");
     address internal mallory = makeAddr("pquantum.integration.mallory");
+    address internal opener = makeAddr("pquantum.integration.opener"); // sends openPool(); holds nothing
 
     // ---- books (ghosts)
     uint256 internal gMintPaid; // ETH paid to the collection by minters
-    uint256 internal gRentPaid; // ETH the collection paid out as rent (claims and burns)
+    uint256 internal gRentPaid; // ETH the collection paid out as rent (claims, burns, credits withdrawn)
+    uint256 internal gRentCredited; // rent credited to owners that could not be paid, not yet withdrawn
     uint256 internal gHookOther; // accounted hook inflows that are neither mint ETH nor fees (gifts, royalties)
     uint256 internal gHookUnaccounted; // ETH in the hook that never passed _fund (WETH not yet unwrapped is not ETH)
     int256 internal gUserPoolNet; // ETH user swaps left in the PoolManager, net
@@ -222,10 +224,12 @@ abstract contract Fixture is Test, Deployer {
     /// @dev Moves time and blocks forward and gives the blocks that just passed a hash: rolled blocks have none
     ///      in forge, and on a fork they do not exist at all, while the collection's reveal reads them.
     function _advance(uint256 secs, uint256 blocks) internal {
-        uint256 from = block.number;
+        // read through the cheatcodes: with via-IR the optimiser may reuse an earlier `block.number` of the
+        // same test function, which is stale after `vm.roll` / `vm.revertToState`
+        uint256 from = vm.getBlockNumber();
         uint256 to = from + blocks;
         vm.roll(to);
-        vm.warp(block.timestamp + secs);
+        vm.warp(vm.getBlockTimestamp() + secs);
         uint256 first = to > from + 256 ? to - 256 : from;
         for (uint256 n = first; n < to; ++n) {
             vm.setBlockhash(n, keccak256(abi.encode("pquantum.integration.blockhash", n)));
@@ -284,10 +288,37 @@ abstract contract Fixture is Test, Deployer {
     function _claim(uint256 id) internal returns (uint256 amount) {
         address owner = collection.ownerOf(id);
         uint256 before = owner.balance;
+        uint256 creditBefore = collection.owed(owner);
         vm.prank(owner);
         amount = collection.claim(id);
-        assertEq(owner.balance - before, amount, "claim pays the owner");
+        _settled(owner, before, creditBefore, amount, "claim pays the owner");
+    }
+
+    /// @dev SPEC 11.6: rent is paid to the owner, or credited to it if it does not accept ETH; never lost and
+    ///      never both. Only ETH that actually left the collection counts as paid.
+    function _settled(address owner, uint256 balanceBefore, uint256 creditBefore, uint256 amount, string memory what)
+        internal
+    {
+        uint256 paid = owner.balance - balanceBefore;
+        uint256 credited = collection.owed(owner) - creditBefore;
+        assertEq(paid + credited, amount, what);
+        assertTrue(paid == 0 || credited == 0, "rent both paid and credited");
+        if (owner.code.length == 0) assertEq(credited, 0, "an account without code was credited instead of paid");
+        gRentPaid += paid;
+        gRentCredited += credited;
+    }
+
+    /// @dev `account` takes its credit: to itself (`to == account`) or to another address.
+    function _withdrawOwed(address account, address to) internal returns (uint256 amount) {
+        uint256 before = to.balance;
+        uint256 totalBefore = collection.totalOwed();
+        vm.prank(account);
+        amount = to == account ? collection.withdrawOwed() : collection.withdrawOwedTo(to);
+        assertEq(to.balance - before, amount, "the credit is paid out in full");
+        assertEq(collection.owed(account), 0, "the credit is cleared");
+        assertEq(totalBefore - collection.totalOwed(), amount, "totalOwed follows");
         gRentPaid += amount;
+        gRentCredited -= amount;
     }
 
     function _burn(uint256 id) internal returns (uint256 reward, uint256 rent) {
@@ -296,12 +327,12 @@ abstract contract Fixture is Test, Deployer {
         uint256 expected = collection.burnReward(id);
         uint256 ethBefore = owner.balance;
         uint256 tokBefore = token.balanceOf(owner);
+        uint256 creditBefore = collection.owed(owner);
         vm.prank(owner);
         reward = collection.burn(id);
         assertEq(reward, expected, "burn reward");
         assertEq(token.balanceOf(owner) - tokBefore, reward, "the real Token minted the reward to the owner");
-        assertEq(owner.balance - ethBefore, rent, "burn pays the unclaimed rent");
-        gRentPaid += rent;
+        _settled(owner, ethBefore, creditBefore, rent, "burn pays the unclaimed rent");
         gBurnRewards += reward;
     }
 
@@ -443,13 +474,21 @@ abstract contract Fixture is Test, Deployer {
         gLaunchLeftover = supplyBefore + token.launchSupply() - token.totalSupply();
     }
 
-    /// @dev Mints up to the gate with ample gas: the 1016th mint opens the pool by itself.
-    function _reachGate() internal {
-        _mintTo(GATE - 1);
+    /// @dev `openPool()` sent by a stranger (anyone may), with the supply bookkeeping of the tests.
+    function _openPool() internal {
         uint256 supplyBefore = token.totalSupply();
-        _mintNext();
-        require(hook.launched(), "the threshold mint did not open the pool");
+        vm.prank(opener);
+        hook.openPool();
+        require(hook.launched(), "openPool() did not open the pool");
         _noteOpening(supplyBefore);
+    }
+
+    /// @dev Mints up to the gate, then opens the pool with `openPool()`. No mint opens it (SPEC 15.3, v1.2):
+    ///      the 1016th mint, sent with all the gas the test has, leaves it closed.
+    function _reachGate() internal {
+        _mintTo(GATE);
+        require(!hook.launched(), "a mint opened the pool");
+        _openPool();
     }
 
     /// @dev Pool open, launch fee decay over, a fresh block.
@@ -486,7 +525,12 @@ abstract contract Fixture is Test, Deployer {
         // Collection: what minters paid = what it pushed to the hook + rent paid out + what it still holds.
         uint256 pushed = funded - fees - (gHookOther - gHookWeth());
         assertEq(address(collection).balance + pushed + gRentPaid, gMintPaid, "collection: mint ETH is conserved");
-        assertGe(address(collection).balance, collection.hookDue(), "collection: covers the deferred hook share");
+        assertGe(
+            address(collection).balance,
+            collection.hookDue() + collection.totalOwed(),
+            "collection: covers the deferred hook share and the credited rent"
+        );
+        assertEq(collection.totalOwed(), gRentCredited, "collection: totalOwed = credited - withdrawn");
 
         // PoolManager: holds the launch liquidity, what the buyback paid in and what traders left, net.
         assertEq(
@@ -516,11 +560,12 @@ abstract contract Fixture is Test, Deployer {
         }
     }
 
-    /// @notice The collection holds at least everything it owes (SPEC 11.5): the rent of every living token
-    ///         plus the deferred hook share. O(tokens); called at chosen points. Returns the unowed dust.
+    /// @notice The collection holds at least everything it owes (SPEC 11.5): the rent of every living token,
+    ///         the deferred hook share and the rent credited to owners that could not be paid (SPEC 11.6).
+    ///         O(tokens); called at chosen points. Returns the unowed dust.
     function _checkSolvency() internal view returns (uint256 dust) {
         if (booksVoid) return 0;
-        uint256 owed = collection.hookDue();
+        uint256 owed = collection.hookDue() + collection.totalOwed();
         uint256 minted = collection.totalMinted();
         for (uint256 id = 1; id <= minted; ++id) {
             owed += collection.claimable(id);

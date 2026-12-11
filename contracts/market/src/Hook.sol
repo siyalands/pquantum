@@ -33,11 +33,6 @@ interface ITokenLaunch {
     function launchMint(uint256 amount) external;
 }
 
-/// @notice Self-call used by `receive()` to open the pool without ever reverting.
-interface IOpenPool {
-    function openPool() external;
-}
-
 /// @title Hook
 /// @notice Uniswap v4 hook and treasury for the single ETH/TOKEN pool (SPEC 15).
 ///
@@ -73,10 +68,6 @@ contract Hook is IHook {
     ///         5 ETH : 1 000 000 TOKEN, confirmed by the owner as final. This is the only place the number
     ///         appears; the opening sqrt price and the minted amount are derived from it.
     uint256 public constant LAUNCH_PRICE = 0.000005 ether;
-    /// @notice Gas that must be left in `receive()` for the lazy pool opening to be attempted. Opening costs
-    ///         about 350k gas; below the floor the attempt is not started at all (it could only burn the gas
-    ///         it was given), the ETH is accounted and `openPool()` stays callable by anyone.
-    uint256 public constant OPEN_GAS_FLOOR = 500_000;
     /// @notice Trade fee after the launch decay, in bps of the ETH side.
     uint256 public constant FEE_BPS = 500;
     /// @notice Trade fee at the moment trading opens, in bps.
@@ -243,20 +234,17 @@ contract Hook is IHook {
     // ------------------------------------------------------------------------------------------------
 
     /// @notice Accepts ETH from anyone: mint ETH pushed by the collection, royalties, gifts. The amount is
-    ///         split into the project share and, before the pool is open, the launch reserve; afterwards the
-    ///         buyback queue. ETH sent by the PoolManager or by WETH is not accounted here; the code that
+    ///         split into the project share and, until `openPool()` has run, the launch reserve; afterwards
+    ///         the buyback queue. ETH sent by the PoolManager or by WETH is not accounted here; the code that
     ///         asked for it does that.
-    /// @dev Cannot revert for any realistic amount (it would need 2^128 wei). The only external call is the
-    ///      guarded attempt to open the pool when the collection pushes ETH while the pool is still closed
-    ///      and at least `OPEN_GAS_FLOOR` gas is left: a self-call whose failure (gate not reached,
-    ///      PoolManager already unlocked, re-entrancy lock held, out of gas) is swallowed. Below the floor
-    ///      nothing is attempted. `openPool()` stays callable by anyone.
+    /// @dev Accounting only: no external call, no gas-dependent branch, and it cannot revert for any realistic
+    ///      amount (it would need 2^128 wei). It never opens the pool: that is done by `openPool()` alone,
+    ///      which anyone may call once the gate is reached. ETH that arrives after the gate but before
+    ///      `openPool()` is treated exactly like ETH before the gate (project share + launch reserve), so
+    ///      the opening always uses the whole reserve of that moment at `LAUNCH_PRICE`.
     receive() external payable {
         if (msg.sender == POOL_MANAGER || msg.sender == WETH) return;
         _fund(msg.sender, msg.value);
-        if (!_launched && msg.sender == COLLECTION && gasleft() >= OPEN_GAS_FLOOR) {
-            try IOpenPool(address(this)).openPool() {} catch {}
-        }
     }
 
     /// @dev `Funded.queue` is the launch reserve before the pool is open and the buyback queue afterwards.

@@ -124,9 +124,45 @@ for (let readout = 0; readout < 4; readout++) {
 for (let id = 1; id <= 12; id++) add("launch", { tokenId: id, level: 54, epoch: 0, mintedAt: 1799971200 + 61 * id, mintBlock: 25180000 + 5 * id });
 while (vectors.length < 640) add("random", { level: 40 + ri(217), tokenId: 1 + ri(2000000), epoch: ri(20), fallbackSeed: ri(20) === 0, revealed: ri(25) !== 0 });
 
+// ---- v1.2, appended so that every earlier vector keeps its index and content: a fallback seed draws nothing
+// (SPEC 13.5 / 16.3). Seeds whose RAW draws are each tier, each value of every other slot and the rarest of
+// everything at once, all with the fallback flag: every one must come out with the base value in every slot.
+const FALLBACK_FROM = vectors.length;
+for (let tier = 0; tier < 6; tier++) for (let readout = 0; readout < 4; readout++) {
+  add("fallback: raw tier x readout", { seed: forced({ tier, readout }), fallbackSeed: true });
+}
+for (const k of SLOTS.slice(1)) for (let v = 1; v < TR[k].values.length; v++) {
+  add("fallback: raw " + k + " " + TR[k].values[v].name, { seed: forced({ [k]: v }), fallbackSeed: true });
+}
+for (let tier = 0; tier < 6; tier++) for (let effect = 0; effect < 4; effect++) for (let polarity = 0; polarity < 2; polarity++) {
+  add("fallback: raw clash", { seed: forced({ tier, effect, polarity }), fallbackSeed: true });
+}
+{
+  const rarest = forced({ tier: 5, readout: 3, chrome: 4, effect: 3, polarity: 1, cursor: 3, prompt: 6 });
+  add("fallback: raw rarest of every slot", { seed: rarest, fallbackSeed: true });
+  // the same seed, token and block as a block hash seed and as a fallback seed: only the flag differs
+  const twin = { seed: rarest, tokenId: 1016, level: 54, epoch: 6, mintedAt: 1800000000, mintBlock: 25190000 };
+  add("twin: block hash seed", Object.assign({}, twin));
+  add("twin: fallback seed", Object.assign({ fallbackSeed: true }, twin));
+  add("fallback: level 256, largest numbers", { seed: rarest, fallbackSeed: true, tokenId: (2n ** 256n - 1n).toString(), level: 256,
+    epoch: 65535, mintedAt: "18446744073709551615", mintBlock: "18446744073709551615" });
+  add("fallback: level 40", { seed: rarest, fallbackSeed: true, level: 40 });
+}
+for (const f of [0x00, 0xff, 0xaa, 0x55]) add("fallback: fill " + f.toString(16), { seed: new Array(32).fill(f), fallbackSeed: true });
+for (let i = 0; i < 24; i++) add("fallback: random", { fallbackSeed: true, level: 40 + ri(217), tokenId: 1 + ri(2000000), epoch: ri(20) });
+for (let i = FALLBACK_FROM; i < vectors.length; i++) {
+  const v = vectors[i];
+  if (!v.fallbackSeed) continue;
+  const t = G.traitIndex(G.seedBytes(v.seed), true);
+  if (SLOTS.some(k => t[k] !== 0)) throw new Error("a fallback vector drew a trait");
+}
+let fallbackUpside = 0; // fallback vectors whose raw draw would have been better than the base in some slot
+for (const v of vectors) if (v.revealed && v.fallbackSeed) { const raw = G.traitIndexRaw(G.seedBytes(v.seed)); if (SLOTS.some(k => raw[k] !== 0)) fallbackUpside++; }
+if (fallbackUpside < 60) throw new Error("too few fallback vectors with a non-base raw draw");
+
 // ---- coverage: fail loudly if a value of any slot, or a required case, is missing
 const seen = {}; SLOTS.forEach(k => seen[k] = new Set());
-for (const v of vectors) if (v.revealed) { const t = G.traitIndex(G.seedBytes(v.seed)); SLOTS.forEach(k => seen[k].add(t[k])); }
+for (const v of vectors) if (v.revealed) { const t = G.traitIndex(G.seedBytes(v.seed), v.fallbackSeed); SLOTS.forEach(k => seen[k].add(t[k])); }
 for (const k of SLOTS) if (seen[k].size !== TR[k].values.length) throw new Error("slot not covered: " + k);
 for (const n of [1, 4, 7]) if (!vectors.some(v => String(v.tokenId).length === n)) throw new Error("no token id of " + n + " digits");
 
@@ -140,7 +176,7 @@ if (arg === "--json") { process.stdout.write(G.metadata(vectors[n])); process.ex
 const used = new Set([0, 1]);
 const find = (name, want, extra) => {
   const i = vectors.findIndex((v, i) => !used.has(i) && v.revealed && String(v.tokenId).length < 8 && (!extra || extra(v)) &&
-    Object.keys(want).every(k => G.traitIndex(G.seedBytes(v.seed))[k] === want[k]));
+    Object.keys(want).every(k => G.traitIndex(G.seedBytes(v.seed), v.fallbackSeed)[k] === want[k]));
   if (i < 0) throw new Error("no sample vector for " + name);
   used.add(i);
   return [name, i];
@@ -169,7 +205,7 @@ const out = {
   epoch: col(v => v.epoch),
   mintedAt: col(v => String(v.mintedAt)),
   mintBlock: col(v => String(v.mintBlock)),
-  traits: col(v => v.revealed ? pack(G.traitIndex(G.seedBytes(v.seed))) : "0"),
+  traits: col(v => v.revealed ? pack(G.traitIndex(G.seedBytes(v.seed), v.fallbackSeed)) : "0"),
   svgLength: col(v => G.render(v).length),
   svgHash: col(v => sha(G.render(v))),
   uriLength: col(v => G.tokenURI(v).length),

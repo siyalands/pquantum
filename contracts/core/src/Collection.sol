@@ -100,6 +100,11 @@ contract Collection is ERC721, ERC2981, ICollection {
     /// @inheritdoc ICollection
     mapping(uint256 epoch => uint256) public burnedInEpoch;
 
+    /// @inheritdoc ICollection
+    mapping(address account => uint256) public owed;
+    /// @inheritdoc ICollection
+    uint256 public totalOwed;
+
     mapping(uint256 tokenId => uint256) private _cursor;
     /// @dev The commit until the reveal, the seed afterwards.
     mapping(uint256 tokenId => bytes32) private _commitOrSeed;
@@ -556,18 +561,20 @@ contract Collection is ERC721, ERC2981, ICollection {
 
     /// @inheritdoc ICollection
     /// @notice Pays the rent accrued by `tokenId` to its owner. Callable by the owner or an approved address.
+    /// If the owner does not accept the ETH it is credited to `owed(owner)` instead (see `withdrawOwed`).
     function claim(uint256 tokenId) external nonReentrant returns (uint256 amount) {
         address owner = _authorizedOwner(tokenId);
         amount = claimable(tokenId);
         if (amount == 0) revert NothingToClaim();
         _cursor[tokenId] = accPerToken;
         emit RentClaimed(tokenId, owner, amount);
-        if (!_sendValue(owner, amount)) revert TransferFailed();
+        _payOrCredit(owner, amount);
     }
 
     /// @inheritdoc ICollection
     /// @notice `claim` for several tokens: one transfer and one event per token that has rent; tokens with
-    /// nothing to claim (and repeated ids) are skipped.
+    /// nothing to claim (and repeated ids) are skipped. An owner that does not accept the ETH is credited in
+    /// `owed` and the batch goes on.
     function claimMany(uint256[] calldata tokenIds) external nonReentrant returns (uint256 total) {
         uint256 count = tokenIds.length;
         address[] memory owners = new address[](count);
@@ -587,8 +594,44 @@ contract Collection is ERC721, ERC2981, ICollection {
         }
         if (total == 0) revert NothingToClaim();
         for (uint256 i = 0; i < count; ++i) {
-            if (amounts[i] != 0 && !_sendValue(owners[i], amounts[i])) revert TransferFailed();
+            if (amounts[i] != 0) _payOrCredit(owners[i], amounts[i]);
         }
+    }
+
+    /// @dev SPEC 11.6. Pays `amount` of rent to `to`, forwarding all gas; if the transfer fails the amount is
+    /// credited to `to` instead of reverting, so that an owner that cannot receive ETH can block neither its
+    /// own burn nor somebody else's batch. Callers hold the reentrancy guard and have written all state.
+    function _payOrCredit(address to, uint256 amount) private {
+        if (!_sendValue(to, amount)) {
+            owed[to] += amount;
+            totalOwed += amount;
+            emit RentDeferred(to, amount);
+        }
+    }
+
+    /// @inheritdoc ICollection
+    /// @notice Pays the caller's credited rent (`owed(msg.sender)`) to the caller.
+    function withdrawOwed() external nonReentrant returns (uint256 amount) {
+        return _withdrawOwed(msg.sender);
+    }
+
+    /// @inheritdoc ICollection
+    /// @notice Pays the caller's credited rent to `to`: the way out for a contract that cannot receive ETH.
+    /// Only the credited address itself can direct its credit.
+    function withdrawOwedTo(address to) external nonReentrant returns (uint256 amount) {
+        return _withdrawOwed(to);
+    }
+
+    /// @dev The whole credit of `msg.sender` to `to`. Reverts `NothingToClaim` without a credit and
+    /// `TransferFailed` (credit unchanged) if `to` is the zero address or does not accept the ETH.
+    function _withdrawOwed(address to) private returns (uint256 amount) {
+        amount = owed[msg.sender];
+        if (amount == 0) revert NothingToClaim();
+        if (to == address(0)) revert TransferFailed();
+        owed[msg.sender] = 0;
+        totalOwed -= amount;
+        emit OwedWithdrawn(msg.sender, to, amount);
+        if (!_sendValue(to, amount)) revert TransferFailed();
     }
 
     /// @dev Owner of `tokenId` if the caller is the owner or approved. Reverts `NoSuchToken` for a token that
@@ -632,7 +675,8 @@ contract Collection is ERC721, ERC2981, ICollection {
 
     /// @inheritdoc ICollection
     /// @notice Burns `tokenId`: mints its TOKEN reward and pays its unclaimed rent to the owner. Callable by the
-    /// owner or an approved address once a later token exists and `BURN_DELAY` has passed since its mint.
+    /// owner or an approved address once a later token exists and `BURN_DELAY` has passed since its mint. If the
+    /// owner does not accept the ETH the rent is credited to `owed(owner)` and the burn completes.
     function burn(uint256 tokenId) external nonReentrant returns (uint256 reward) {
         address owner = _authorizedOwner(tokenId);
         uint256 minted = _g.totalMinted;
@@ -647,7 +691,7 @@ contract Collection is ERC721, ERC2981, ICollection {
         _burn(tokenId);
         emit Burned(tokenId, owner, reward, rent);
         if (reward > 0) IToken(TOKEN).mint(owner, reward);
-        if (rent > 0 && !_sendValue(owner, rent)) revert TransferFailed();
+        if (rent > 0) _payOrCredit(owner, rent);
     }
 
     // ------------------------------------------------------------------------------------------ reveal
@@ -745,6 +789,39 @@ contract Collection is ERC721, ERC2981, ICollection {
             }
         }
         return cursor;
+    }
+
+    // ------------------------------------------------------------------------------------------ ERC-721, no value
+
+    // The four functions below are payable in ERC-721 (and in Solady). ETH sent with them would stay here for
+    // ever, in nobody's rent, so they refuse any value (SPEC 11.5). Otherwise they are Solady's.
+
+    /// @notice ERC-721 `approve`. Reverts `WrongPayment` if any ETH is sent.
+    function approve(address account, uint256 id) public payable override {
+        _noValue();
+        super.approve(account, id);
+    }
+
+    /// @notice ERC-721 `transferFrom`. Reverts `WrongPayment` if any ETH is sent.
+    function transferFrom(address from, address to, uint256 id) public payable override {
+        _noValue();
+        super.transferFrom(from, to, id);
+    }
+
+    /// @notice ERC-721 `safeTransferFrom`. Reverts `WrongPayment` if any ETH is sent.
+    function safeTransferFrom(address from, address to, uint256 id) public payable override {
+        _noValue();
+        super.safeTransferFrom(from, to, id);
+    }
+
+    /// @notice ERC-721 `safeTransferFrom` with data. Reverts `WrongPayment` if any ETH is sent.
+    function safeTransferFrom(address from, address to, uint256 id, bytes calldata data) public payable override {
+        _noValue();
+        super.safeTransferFrom(from, to, id, data);
+    }
+
+    function _noValue() private view {
+        if (msg.value != 0) revert WrongPayment();
     }
 
     // ------------------------------------------------------------------------------------------ metadata

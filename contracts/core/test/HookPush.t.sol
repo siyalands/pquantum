@@ -8,8 +8,9 @@ interface IERC721Owner {
     function ownerOf(uint256 id) external view returns (address);
 }
 
-/// A hook double that does inside `receive()` what the real hook's lazy pool opening does: it reads the
-/// collection (SPEC 15.2 / 15.3) and records what it saw and how much gas it was given. Its variables live
+/// A hook double that reads the collection inside `receive()` and records what it saw and how much gas it was
+/// given. (The real hook did this in v1.1 for its lazy pool opening; since v1.2 its `receive()` is accounting
+/// only and the pool is opened by `openPool()` alone. The collection's side of the push is unchanged.) Its variables live
 /// behind a gap so that the code can be etched over the address of the fixture's `MockHook`.
 contract ProbeHook {
     uint256[64] private _gap;
@@ -34,15 +35,16 @@ contract ProbeHook {
         seenOwner = IERC721Owner(msg.sender).ownerOf(minted);
         seenMintedAt = ICollection(msg.sender).mintedAt(minted);
         if (burnAllGas) {
-            // what an opening attempt without enough gas would do: use up everything it was given
+            // the worst a receiver can do with the gas it is given: use up all of it
             while (true) {}
         }
     }
 }
 
-/// SPEC 11.4 / 15.3 (v1.1): the two properties of the hook push that the hook's lazy pool opening relies on
-/// (SPEC_CHANGES X-4, K-3). The push forwards all remaining gas, and when it happens `totalMinted` already
-/// counts the token being minted and that token's record is final.
+/// SPEC 11.4: two properties of the hook push (SPEC_CHANGES X-4, K-3). The push forwards all remaining gas
+/// (no stipend, no constant), and when it happens `totalMinted` already counts the token being minted and that
+/// token's record is final. Nothing in v1.2 depends on the amount of gas forwarded: the hook's `receive()`
+/// is a fixed, small piece of accounting.
 contract HookPushTest is Base {
     ProbeHook internal probe;
     address internal miner = address(0xA11CE);

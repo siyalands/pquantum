@@ -3,7 +3,7 @@ PQUANTUM / TERMINAL — art notes
 
 Status: approved by the owner as rendered here (level shown). generator.js is the reference renderer; the
 contract is contracts/core/src/Renderer.sol and its tokenURI equals PQTerminal.tokenURI(token) byte for
-byte (docs/SPEC.md section 16; 739 vectors in contracts/core/test/fixtures/renderer.json). generator.js
+byte (docs/SPEC.md section 16; 864 vectors in contracts/core/test/fixtures/renderer.json). generator.js
 also defines the metadata JSON (metadata, tokenURI, contractURI). Any change to the art starts here and
 needs new vectors: node contracts/core/tools/gen_renderer_vectors.js.
 onchain/ holds SVGs decoded from the contract's own tokenURI and their PNGs
@@ -38,6 +38,9 @@ What is real, and where it comes from:
     curve shape, "prime order", "k*G = P ok"                         true of every minted lock (SPEC 5-7)
     "blockhash N"                                                    N = mintBlock + 1, the reveal target (13.1)
     "fallback, commit only"                                          shown instead when fallbackSeed is set
+                                                                     (SPEC 16.2, v1.2: such a token draws no
+                                                                     trait; every slot takes its base value:
+                                                                     Slate, Bits, Bare, None, Normal, Block, $)
     hex dump and readout                                             the seed, nothing else
 
 Nothing is invented. Not shown because the renderer does not receive it: miner, serial, counter, curve

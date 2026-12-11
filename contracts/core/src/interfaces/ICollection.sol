@@ -62,6 +62,11 @@ interface ICollection {
     function burnedInEpoch(uint256 epoch) external view returns (uint256);
     function hookDue() external view returns (uint256);
     function flushToHook() external;
+    // rent that could not be paid to an owner (SPEC 11.6): credited, withdrawn by the credited address only
+    function owed(address account) external view returns (uint256);
+    function totalOwed() external view returns (uint256); // sum of owed() over all accounts
+    function withdrawOwed() external returns (uint256 amount); // to msg.sender
+    function withdrawOwedTo(address to) external returns (uint256 amount); // msg.sender's credit, to `to`
 
     // ---- wiring (immutables)
     function PRIMES() external view returns (address);
@@ -91,6 +96,8 @@ interface ICollection {
     event Burned(uint256 indexed tokenId, address indexed owner, uint256 reward, uint256 rent);
     event HookFunded(uint256 amount);
     event HookDeferred(uint256 amount);
+    event RentDeferred(address indexed to, uint256 amount); // a rent payment failed and was credited to `to`
+    event OwedWithdrawn(address indexed account, address indexed to, uint256 amount);
 
     /// @dev ERC-4906.
     event MetadataUpdate(uint256 _tokenId);

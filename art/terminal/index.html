@@ -76,7 +76,7 @@
     if (!/^(0x)?[0-9a-fA-F]{1,64}$/.test(t.seed)) return;
     const svg = PQTerminal.render(t, { showLevel: $("lvl").checked });
     $("big").src = uri(svg);
-    const tr = t.revealed ? PQTerminal.traits(t.seed) : { State: "Sealed" };
+    const tr = t.revealed ? PQTerminal.traits(t.seed, t.fallbackSeed) : { State: "Sealed" };
     $("traits").innerHTML = Object.entries(tr).map(([k, v]) => `<tr><td>${k}</td><td>${v.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</td></tr>`).join("");
     $("size").textContent = "SVG " + svg.length + " bytes";
   }

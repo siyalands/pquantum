@@ -18,15 +18,15 @@
   },
   {
    "trait_type": "Readout",
-   "value": "Bytes"
+   "value": "Bits"
   },
   {
    "trait_type": "Chrome",
-   "value": "Rule"
+   "value": "Bare"
   },
   {
    "trait_type": "Effect",
-   "value": "Scanlines"
+   "value": "None"
   },
   {
    "trait_type": "Polarity",
@@ -38,7 +38,7 @@
   },
   {
    "trait_type": "Prompt",
-   "value": ">"
+   "value": "$"
   },
   {
    "trait_type": "Seed",

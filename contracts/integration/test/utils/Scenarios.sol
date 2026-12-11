@@ -13,6 +13,7 @@ import {
 } from "../../src/Interfaces.sol";
 import {Sweep} from "../../src/Sweep.sol";
 import {Fixture} from "./Fixture.sol";
+import {Vault} from "./Helpers.sol";
 import {Vm} from "forge-std/Test.sol";
 
 /// @notice The end-to-end scenarios. Every concrete layer (local chain, mainnet fork, Sepolia fork; ownerless
@@ -262,7 +263,6 @@ abstract contract Scenarios is Fixture, Sweep {
             assertEq(collection.ownerOf(id), locks[id - 1].miner);
             assertEq(collection.levelOf(id), locks[id - 1].level);
             assertEq(collection.hookDue(), 0, "nothing deferred");
-            if (id == GATE) _noteOpening(0); // the 1016th mint opened the pool by itself (ample gas)
             _checkBooks();
             if (id == 1 || id == 8 || id == 24 || id == 504 || id == GATE - 1) _assertClosed("before the gate");
             if (id == GATE - 1) {
@@ -270,6 +270,10 @@ abstract contract Scenarios is Fixture, Sweep {
                 _checkSolvency();
             }
         }
+        // the 1016th mint, sent with all the gas there is, did not open the pool: openPool() does
+        _assertClosed("gate reached, pool not opened yet");
+        assertEq(hook.launchReserve(), RESERVE_AT_GATE, "the whole reserve waits for openPool()");
+        _openPool();
         _assertOpenedAsSpecified(RESERVE_AT_GATE);
         assertEq(gMintPaid, MINT_ETH_TO_GATE, "6.828072 ETH paid by minters");
         (uint256 total,,,,) = hook.totals();
@@ -289,15 +293,42 @@ abstract contract Scenarios is Fixture, Sweep {
         _checkBooks();
     }
 
-    function test_gate_lazyOpeningDuringThe1016thMint() public {
+    /// @dev SPEC 15.3 (v1.2): the 1016th mint is an ordinary mint. It pays the hook and emits its two events;
+    ///      nothing of the opening happens in it. `openPool()`, sent by anyone, then does all of it at once.
+    function test_gate_the1016thMintDoesNotOpenThePool() public {
         _mintTo(GATE - 1);
         _assertClosed("at 1015");
         _advance(5000, 1);
         vm.recordLogs();
-        (bool ok, uint256 id) = _tryMint(GATE - 1, 0);
+        (bool ok, uint256 id) = _tryMint(GATE - 1, 0); // all the gas the test has
         assertTrue(ok && id == GATE);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         uint256 seen;
+        for (uint256 i = 0; i < logs.length; ++i) {
+            assertTrue(logs[i].emitter != manager, "the mint touched the PoolManager");
+            assertTrue(logs[i].emitter != address(token), "the mint touched the Token");
+            if (logs[i].emitter == address(hook)) {
+                assertEq(logs[i].topics[0], IHookLike.Funded.selector, "the hook did more than account the ETH");
+                seen |= 1;
+            }
+            if (logs[i].emitter == address(collection) && logs[i].topics[0] == ICollectionLike.HookFunded.selector) {
+                seen |= 4;
+            }
+            if (logs[i].emitter == address(collection) && logs[i].topics[0] == ICollectionLike.Mined.selector) {
+                seen |= 8;
+            }
+        }
+        assertEq(seen, 13, "Funded, HookFunded and Mined, and nothing else from the hook");
+        _assertClosed("gate reached, pool not opened yet");
+        assertEq(hook.launchReserve(), RESERVE_AT_GATE);
+        assertEq(hook.projectDue(), PROJECT_AT_GATE);
+        assertEq(token.totalSupply(), 0);
+        _checkBooks();
+
+        vm.recordLogs();
+        _openPool();
+        logs = vm.getRecordedLogs();
+        seen = 0;
         for (uint256 i = 0; i < logs.length; ++i) {
             if (logs[i].emitter == address(hook) && logs[i].topics[0] == IHookLike.Launched.selector) {
                 (uint128 liquidity, uint256 ethUsed, uint256 tokenUsed) =
@@ -308,56 +339,63 @@ abstract contract Scenarios is Fixture, Sweep {
                 seen |= 1;
             }
             if (logs[i].emitter == address(hook) && logs[i].topics[0] == IHookLike.TradingOpened.selector) seen |= 2;
-            if (logs[i].emitter == address(collection) && logs[i].topics[0] == ICollectionLike.HookFunded.selector) {
-                seen |= 4;
-            }
-            if (logs[i].emitter == address(collection) && logs[i].topics[0] == ICollectionLike.Mined.selector) {
-                seen |= 8;
-            }
         }
-        assertEq(seen, 15, "Launched, TradingOpened, HookFunded, Mined in one transaction");
-        _noteOpening(0);
+        assertEq(seen, 3, "Launched and TradingOpened in the openPool() transaction");
         _assertOpenedAsSpecified(RESERVE_AT_GATE);
+        assertEq(opener.balance, 0, "the opener gains nothing");
+        assertEq(token.balanceOf(opener), 0);
         vm.expectRevert(IHookLike.AlreadyLaunched.selector);
         hook.openPool();
         _checkBooks();
         _checkSolvency();
     }
 
-    /// @dev A wallet sends what `eth_estimateGas` returns: the lowest gas with which the transaction succeeds.
-    ///      That is found here by bisection. With it the threshold mint succeeds, pays the hook and leaves the
-    ///      pool closed (the 500,000-gas floor skips the attempt); `openPool()` then opens it, by anyone.
-    function test_gate_estimatedGasMintLeavesThePoolToOpenPool() public {
-        _mintTo(GATE - 1);
+    /// @dev The gas of the threshold mint. A wallet sends what `eth_estimateGas` returns, the lowest gas with
+    ///      which the transaction succeeds (found here by bisection), or any amount above it. Whatever the
+    ///      limit, the mint either fails as a whole or succeeds with the hook paid, and leaves the pool closed:
+    ///      there is no gas-dependent branch left anywhere on the path. (That the gas USED is the same for
+    ///      every limit is asserted in test/audit/AuditIntegration.t.sol, which is not run in isolate mode.)
+    function test_gate_mintGasDoesNotDependOnTheGate() public {
+        _mintTo(GATE - 2);
         _advance(5000, 1);
-        uint256 lowest = _lowestGas(GATE - 1, false);
-        uint256 lowestOpening = _lowestGas(GATE - 1, true);
-        emit log_named_uint("lowest call gas, mint 1016 succeeds (pool stays closed)", lowest);
-        emit log_named_uint("lowest call gas, mint 1016 opens the pool", lowestOpening);
-        assertGt(lowestOpening, lowest + 400_000, "opening needs far more than the mint");
+        // the mint before the gate, for comparison (same epoch, same price, same split)
+        uint256 snap = vm.snapshotState();
+        (bool before,) = _tryMint(GATE - 2, 0);
+        assertTrue(before);
+        uint256 gasBeforeGate = lastMintGas;
+        vm.revertToState(snap);
+        _mintNext();
+        _advance(5000, 1);
 
-        // in between, every gas limit gives a successful mint without the opening: never a failed mint
-        uint256[4] memory probes = [lowest, lowest + 100_000, (lowest + lowestOpening) / 2, lowestOpening - 1];
+        uint256 lowest = _lowestGas(GATE - 1, false);
+        emit log_named_uint("lowest call gas, mint 1016 succeeds", lowest);
+        emit log_named_uint("call gas used by mint 1015 (ample gas)", gasBeforeGate);
+
+        uint256[6] memory probes = [lowest, lowest + 100_000, 1_000_000, 2_000_000, 4_000_000, 30_000_000];
         for (uint256 i = 0; i < probes.length; ++i) {
-            uint256 snap = vm.snapshotState();
+            snap = vm.snapshotState();
             (bool ok,) = _tryMint(GATE - 1, probes[i]);
             assertTrue(ok, "mint succeeds");
-            assertFalse(hook.launched(), "pool not opened");
-            assertEq(hook.launchReserve(), RESERVE_AT_GATE, "the ETH arrived all the same");
+            assertFalse(hook.launched(), "no gas limit opens the pool");
+            assertEq(_sqrtPrice(), 0, "no pool");
+            assertEq(hook.launchReserve(), RESERVE_AT_GATE, "the ETH arrived");
             assertEq(collection.hookDue(), 0, "nothing deferred");
             vm.revertToState(snap);
         }
+        // the lock of token 1016 and that of token 1015 differ (other curve, other scalar), nothing else does
+        assertApproxEqAbs(lowest, gasBeforeGate, 60_000, "the threshold mint needs what its neighbour uses");
 
         // around the lowest limit a mint either fails as a whole or succeeds with the hook paid: the real hook
         // cannot be starved into a deferred share (`hookDue` stays 0)
         for (uint256 gasLimit = lowest - 40_000; gasLimit <= lowest + 40_000; gasLimit += 1000) {
-            uint256 snap = vm.snapshotState();
+            snap = vm.snapshotState();
             (bool ok,) = _tryMint(GATE - 1, gasLimit);
             assertEq(ok, gasLimit >= lowest, "one threshold");
             if (ok) {
                 assertEq(collection.hookDue(), 0, "nothing deferred");
                 assertEq(hook.launchReserve(), RESERVE_AT_GATE);
             }
+            assertFalse(hook.launched());
             vm.revertToState(snap);
         }
 
@@ -368,17 +406,31 @@ abstract contract Scenarios is Fixture, Sweep {
         assertEq(hook.launchReserve(), RESERVE_AT_GATE);
         _checkBooks();
 
-        // anyone, any time later
+        // anyone, any time later; openPool() is all-or-nothing in gas too
         _advance(777, 5);
+        uint256 lowestOpen;
+        for (uint256 gasLimit = 100_000; gasLimit <= 800_000 && lowestOpen == 0; gasLimit += 20_000) {
+            snap = vm.snapshotState();
+            vm.prank(mallory);
+            try hook.openPool{gas: gasLimit}() {
+                lowestOpen = gasLimit;
+            } catch {
+                assertFalse(hook.launched());
+                assertEq(_sqrtPrice(), 0, "a failed opening leaves no pool");
+                assertEq(hook.launchReserve(), RESERVE_AT_GATE);
+            }
+            vm.revertToState(snap);
+        }
+        emit log_named_uint("lowest gas limit for openPool() (20k steps)", lowestOpen);
+        assertGt(lowestOpen, 0);
         vm.prank(mallory);
         uint256 g = gasleft();
         hook.openPool();
         g -= gasleft();
         emit log_named_uint("openPool() call gas", g);
-        assertLt(g, 492_187, "an attempt started at the 500,000 floor (63/64 forwarded) completes");
         _noteOpening(0);
         _assertOpenedAsSpecified(RESERVE_AT_GATE);
-        assertEq(token.launchSupply(), LAUNCH_SUPPLY, "same pool as the lazy opening");
+        assertEq(token.launchSupply(), LAUNCH_SUPPLY, "307,321.2 TOKEN");
         assertEq(mallory.balance, 1_000_000 ether, "the opener gains nothing");
         assertEq(token.balanceOf(mallory), 0);
         assertEq(hook.tradingSince(), block.timestamp, "the fee decay starts at the opening");
@@ -386,20 +438,98 @@ abstract contract Scenarios is Fixture, Sweep {
         _checkSolvency();
     }
 
-    /// @dev Mints after the gate while the pool is still closed keep feeding the reserve; the opening takes all.
+    /// @dev SPEC 15.2 / 15.3 (v1.2): ETH that reaches the hook after the gate but before `openPool()` is treated
+    ///      exactly like ETH before the gate: 25 % project share, 75 % launch reserve. Several mints, burns,
+    ///      claims, a gift and a royalty land in that window; the opening then takes the whole reserve of that
+    ///      moment, T = reserve / LAUNCH_PRICE, and TOKEN minted by burns in the window is not part of it.
     function test_gate_lateOpeningTakesTheWholeReserve() public {
-        _mintTo(GATE - 1);
-        _advance(5000, 1);
-        (bool ok,) = _tryMint(GATE - 1, _lowestGas(GATE - 1, false));
-        assertTrue(ok);
-        assertFalse(hook.launched());
-        // the next mint, with ample gas, opens it
-        uint256 toHook = 0.000006 ether * 1016;
-        _mintNext();
-        assertTrue(hook.launched(), "the next push opens the pool");
-        _noteOpening(0);
-        _assertOpenedAsSpecified(RESERVE_AT_GATE + toHook * 3 / 4);
+        _mintTo(GATE);
+        _assertClosed("gate reached");
+        uint256 reserve = RESERVE_AT_GATE;
+        uint256 projectDue = PROJECT_AT_GATE;
+        assertEq(hook.launchReserve(), reserve);
+        uint256 burnRewards;
+
+        for (uint256 i = 1; i <= 9; ++i) {
+            // a mint after the gate (epoch 7 begins at 1017: epoch 6 joins, the price doubles)
+            (uint256 fundedBefore,,,,) = hook.totals();
+            uint256 id = _mintNext();
+            assertEq(id, GATE + i);
+            (uint256 funded,,,,) = hook.totals();
+            uint256 toHook = funded - fundedBefore;
+            assertGe(toHook, 0.000006 ether * 1016, "hook share of an epoch-7 mint (plus the dead cut)");
+            uint256 share = toHook * 2500 / 10_000;
+            projectDue += share;
+            reserve += toHook - share;
+            assertFalse(hook.launched(), "a mint after the gate opened the pool");
+            assertEq(hook.launchReserve(), reserve, "75 % of the push to the reserve");
+            assertEq(hook.projectDue(), projectDue, "25 % of the push to the project");
+            assertEq(hook.queue(), 0, "no buyback queue before the pool exists");
+            assertEq(collection.hookDue(), 0);
+            _checkBooks();
+
+            // burns and claims in the window
+            if (i % 3 == 1) {
+                (uint256 reward, uint256 rent) = _burn(i * 37);
+                burnRewards += reward;
+                assertGt(reward, 0);
+                assertGt(rent, 0, "epoch 6 and older tokens have rent once 1017 exists");
+                assertEq(hook.launchReserve(), reserve, "a burn does not touch the reserve");
+            } else if (i % 3 == 2) {
+                assertGt(_claim(i * 41), 0);
+            }
+            // TOKEN from burns exists and moves, but cannot be sold: there is still no pool
+            assertEq(token.totalSupply(), burnRewards);
+            _assertClosed("in the window between the gate and openPool()");
+            _checkBooks();
+        }
+        // a burn of a token minted in the window itself (the newest one cannot be burned)
+        vm.prank(collection.ownerOf(GATE + 9));
+        vm.expectRevert(ICollectionLike.NoNextMintYet.selector);
+        collection.burn(GATE + 9);
+        (uint256 rewardNew,) = _burn(GATE + 3);
+        assertEq(rewardNew, 1000 ether, "a token of the current epoch gives the base reward");
+        burnRewards += rewardNew;
+
+        // other inflows in the window follow the same split
+        _gift(alice, 1 ether);
+        reserve += 0.75 ether;
+        projectDue += 0.25 ether;
+        assertEq(_royaltyEth(500, 2 ether), 0.1 ether);
+        reserve += 0.075 ether;
+        projectDue += 0.025 ether;
+        assertEq(hook.launchReserve(), reserve);
+        assertEq(hook.projectDue(), projectDue);
+        // the project can be paid before the opening; the reserve is untouched
+        hook.withdrawProject();
+        assertEq(project.balance, projectDue);
+        assertEq(hook.launchReserve(), reserve);
         _checkBooks();
+        _checkSolvency();
+
+        assertGt(reserve, RESERVE_AT_GATE + 9 * 0.000006 ether * 1016 * 3 / 4, "the window's mints are in the reserve");
+        _openPool();
+        _assertOpenedAsSpecified(reserve);
+        assertEq(token.launchSupply(), reserve * 1 ether / LAUNCH_PRICE, "T = whole reserve / LAUNCH_PRICE");
+        assertEq(token.totalSupply(), burnRewards + token.launchSupply() - gLaunchLeftover, "burn TOKEN is outside");
+        assertEq(hook.projectDue(), 0);
+        _checkBooks();
+        _checkSolvency();
+
+        // from the opening on, mint ETH feeds the buyback queue
+        uint256 queueBefore = hook.queue();
+        (uint256 f0,,,,) = hook.totals();
+        _mintNext();
+        (uint256 f1,,,,) = hook.totals();
+        assertEq(hook.queue() - queueBefore, (f1 - f0) - (f1 - f0) * 2500 / 10_000);
+        assertEq(hook.launchReserve(), 0);
+        // and the burners of the window can sell
+        _advance(600, 5);
+        address seller = _ownerOfLock(37);
+        Res memory s1 = _sellExactIn(seller, token.balanceOf(seller));
+        assertGt(s1.dEth, 0, "TOKEN from a burn in the window sells after the opening");
+        _checkBooks();
+        _checkSolvency();
     }
 
     // ------------------------------------------------------------------------------------------ fee
@@ -481,10 +611,10 @@ abstract contract Scenarios is Fixture, Sweep {
         // to the gate: the pool is sized by the reserve alone, whatever TOKEN already exists
         _mintTo(GATE - 1);
         uint256 reserve = hook.launchReserve() + 0.000006 ether * 504 * 3 / 4 + 0.000014 ether * 3 / 10 * 3 / 4;
-        uint256 supplyBefore = token.totalSupply();
         _mintNext();
-        assertTrue(hook.launched());
-        _noteOpening(supplyBefore);
+        assertFalse(hook.launched());
+        assertEq(hook.launchReserve(), reserve);
+        _openPool();
         assertGt(reserve, RESERVE_AT_GATE, "the dead cut made the reserve larger");
         _assertOpenedAsSpecified(reserve);
         assertEq(token.totalSupply(), r1 + r599 + token.launchSupply() - gLaunchLeftover);
@@ -677,10 +807,8 @@ abstract contract Scenarios is Fixture, Sweep {
         _checkBooks();
 
         // the reserve with the royalties in it becomes the pool
-        _mintTo(GATE - 1);
-        uint256 supplyBefore = token.totalSupply();
-        _mintNext();
-        _noteOpening(supplyBefore);
+        _mintTo(GATE);
+        _openPool();
         _assertOpenedAsSpecified(RESERVE_AT_GATE + 0.1125 ether);
 
         // after the gate royalties feed the buyback queue
@@ -746,16 +874,114 @@ abstract contract Scenarios is Fixture, Sweep {
         _checkSolvency();
 
         // on to the gate and beyond with a third of the early tokens gone
-        _mintTo(GATE - 1);
-        uint256 supplyBefore = token.totalSupply();
-        _mintNext();
-        assertTrue(hook.launched());
-        _noteOpening(supplyBefore);
+        _mintTo(GATE);
+        assertFalse(hook.launched());
+        _openPool();
         assertGt(token.launchSupply(), LAUNCH_SUPPLY, "dead tokens' rent share enlarged the reserve");
         _mintTo(GATE + 20);
         _checkBooks();
         uint256 dust = _checkSolvency();
         emit log_named_uint("unowed wei in the collection", dust);
+    }
+
+    /// @dev SPEC 11.6 with the real contracts: an owner that cannot receive ETH (a vault) burns, claims and
+    ///      claims in a batch; nothing reverts, the rent is credited, the collection keeps holding it, and the
+    ///      vault takes it out later. The TOKEN reward of the burn is minted all the same.
+    function test_rent_ownerRefusingEthIsCreditedAndPaidLater() public {
+        _mintTo(40);
+        Vault vault = new Vault();
+        uint256[] memory ids = new uint256[](4);
+        (ids[0], ids[1], ids[2], ids[3]) = (3, 9, 10, 12);
+        for (uint256 i = 0; i < ids.length; ++i) {
+            address from = collection.ownerOf(ids[i]);
+            vm.prank(from);
+            collection.transferFrom(from, address(vault), ids[i]);
+        }
+        _mintTo(60);
+        uint256 heldBefore = address(collection).balance;
+
+        // claim: credited, not paid, not reverted
+        uint256 c3 = collection.claimable(3);
+        assertGt(c3, 0);
+        vm.expectEmit(true, false, false, true, address(collection));
+        emit ICollectionLike.RentDeferred(address(vault), c3);
+        assertEq(_claim(3), c3);
+        assertEq(collection.owed(address(vault)), c3);
+        assertEq(collection.claimable(3), 0, "the token's rent is settled");
+        _checkBooks();
+
+        // claimMany of a vault token and a stranger's token by their owners: the vault's batch goes through
+        uint256 c9 = collection.claimable(9);
+        uint256 c10 = collection.claimable(10);
+        uint256[] memory two = new uint256[](2);
+        (two[0], two[1]) = (9, 10);
+        vm.prank(address(vault));
+        assertEq(collection.claimMany(two), c9 + c10);
+        gRentCredited += c9 + c10;
+        assertEq(collection.owed(address(vault)), c3 + c9 + c10);
+
+        // burn: the exit cannot be blocked by the owner's own receive()
+        uint256 c12 = collection.claimable(12);
+        (uint256 reward,) = _burn(12);
+        assertGt(reward, 0);
+        assertEq(token.balanceOf(address(vault)), reward, "the burn reward is minted");
+        uint256 credit = c3 + c9 + c10 + c12;
+        assertEq(collection.owed(address(vault)), credit);
+        assertEq(collection.totalOwed(), credit);
+        assertEq(address(collection).balance, heldBefore, "credited rent stays in the collection");
+        _checkBooks();
+        _checkSolvency();
+
+        // nobody else can take it; the vault cannot take it to itself while it refuses ETH
+        vm.prank(mallory);
+        vm.expectRevert(ICollectionLike.NothingToClaim.selector);
+        collection.withdrawOwedTo(mallory);
+        vm.prank(address(vault));
+        vm.expectRevert(ICollectionLike.TransferFailed.selector);
+        collection.withdrawOwed();
+        assertEq(collection.owed(address(vault)), credit, "a failed withdrawal keeps the credit");
+
+        // mints go on in between; the credit is not diluted and not shared
+        _mintTo(70);
+        assertEq(collection.owed(address(vault)), credit);
+        _checkSolvency();
+
+        // the vault names an address that can receive
+        address safe = makeAddr("pquantum.integration.safe");
+        vm.expectEmit(true, true, false, true, address(collection));
+        emit ICollectionLike.OwedWithdrawn(address(vault), safe, credit);
+        assertEq(_withdrawOwed(address(vault), safe), credit);
+        assertEq(safe.balance, credit);
+        assertEq(collection.totalOwed(), 0);
+        vm.deal(safe, 0);
+        _checkBooks();
+        _checkSolvency();
+
+        // once it accepts ETH it is paid directly again
+        vault.setRejecting(false);
+        uint256 again = collection.claimable(3);
+        assertGt(again, 0);
+        assertEq(_claim(3), again);
+        assertEq(collection.owed(address(vault)), 0, "paid, not credited");
+        vm.deal(address(vault), 0);
+        _checkBooks();
+
+        // L-2: the collection takes no ETH with approvals and transfers
+        address o20 = collection.ownerOf(20);
+        vm.deal(o20, 1 ether);
+        vm.startPrank(o20);
+        vm.expectRevert(ICollectionLike.WrongPayment.selector);
+        collection.approve{value: 1}(alice, 20);
+        vm.expectRevert(ICollectionLike.WrongPayment.selector);
+        collection.transferFrom{value: 1}(o20, alice, 20);
+        vm.expectRevert(ICollectionLike.WrongPayment.selector);
+        collection.safeTransferFrom{value: 1}(o20, alice, 20);
+        vm.expectRevert(ICollectionLike.WrongPayment.selector);
+        collection.safeTransferFrom{value: 1}(o20, alice, 20, "");
+        vm.stopPrank();
+        vm.deal(o20, 0);
+        _checkBooks();
+        _checkSolvency();
     }
 
     function _exists(uint256 id) internal view returns (bool) {
@@ -1150,8 +1376,29 @@ abstract contract Scenarios is Fixture, Sweep {
         _mintTo(GATE - 1);
         _advance(5000, 1);
         _tryMint(GATE - 1, 0);
-        emit log_named_uint("gas mint #1016 with the pool opening", lastMintGas);
+        emit log_named_uint("gas mint #1016 (the gate; pool stays closed)", lastMintGas);
+        assertFalse(hook.launched());
+        _advance(5000, 1);
+        _tryMint(GATE, 0);
+        emit log_named_uint("gas mint #1017 (epoch 7 begins: join, 54 bits)", lastMintGas);
+        _nextBlock();
+        vm.prank(opener);
+        g = gasleft();
+        hook.openPool();
+        emit log_named_uint("gas openPool()", g - gasleft());
         assertTrue(hook.launched());
+        uint256[] memory three = new uint256[](3);
+        (three[0], three[1], three[2]) = (17, 18, 19);
+        address holder = collection.ownerOf(17);
+        for (uint256 t = 18; t <= 19; ++t) {
+            address from = collection.ownerOf(t);
+            vm.prank(from);
+            collection.transferFrom(from, holder, t);
+        }
+        vm.prank(holder);
+        g = gasleft();
+        collection.claimMany(three);
+        emit log_named_uint("gas claimMany (3 tokens, 3 transfers)", g - gasleft());
         _advance(600, 5);
         SwapParams memory buy = _params(true, -0.01 ether);
         vm.prank(alice);

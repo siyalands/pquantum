@@ -461,11 +461,21 @@ abstract contract Deployer is CommonBase {
         return keccak256(abi.encode(address(0), token, uint24(0), int24(60), hook));
     }
 
-    /// @notice SPEC 27.5, every point that can be checked from inside the EVM, as assertions. Meant for a fresh
-    ///         deployment before `MINT_START`. Not covered here, by nature: explorer source verification
-    ///         (point 1, second half) and the comparison with the miner's own lock derivation (point 7), for
-    ///         which `tools/check-locks.mjs` exists.
+    /// @notice SPEC 27.5 on the script's own simulation, before anything is sent: see the three-argument form.
     function _checklist(Config memory cfg, Deployment memory d) internal {
+        _checklist(cfg, d, false);
+    }
+
+    /// @notice SPEC 27.5, every point that can be checked from inside the EVM, as assertions. Not covered here,
+    ///         by nature: explorer source verification (point 1, second half) and the comparison with the
+    ///         miner's own lock derivation (point 7).
+    /// @param onChain false: the script's simulation of a fresh deployment, where every bucket of the hook is
+    ///        exactly zero. true: the deployed contracts, read back from the chain after the broadcast
+    ///        (`Deploy.verify()`). Two points then allow for what the outside world may already have done:
+    ///        anyone can send the hook ETH (point 6 asks for `balance >= launchReserve + projectDue` and nothing
+    ///        spent, instead of empty buckets), and after `MINT_START` mints may exist (the "nothing minted yet"
+    ///        part of point 5 is checked only before `MINT_START`). Everything else is identical.
+    function _checklist(Config memory cfg, Deployment memory d, bool onChain) internal {
         ICollectionLike collection = ICollectionLike(d.collection);
         IHookLike hook = IHookLike(d.hook);
         ITokenLike token = ITokenLike(d.token);
@@ -544,13 +554,18 @@ abstract contract Deployer is CommonBase {
         // 5. Parameters
         _require(collection.START_BITS() == cfg.startBits && collection.LAUNCH_BITS() == cfg.launchBits, "5: bits");
         _require(collection.MINT_START() == cfg.mintStart, "5: MINT_START");
-        (uint32 storedLevel, uint64 lastMintTime, uint64 lastMintBlock) = collection.levelState();
-        _require(
-            storedLevel == 240 * uint256(cfg.launchBits) && lastMintTime == cfg.mintStart && lastMintBlock == 0,
-            "5: levelState"
-        );
-        _require(collection.mintPrice() == PRICE_EPOCH0, "5: mintPrice");
-        _require(collection.totalMinted() == 0, "5: totalMinted");
+        bool unminted = !onChain || block.timestamp < cfg.mintStart;
+        if (unminted) {
+            (uint32 storedLevel, uint64 lastMintTime, uint64 lastMintBlock) = collection.levelState();
+            _require(
+                storedLevel == 240 * uint256(cfg.launchBits) && lastMintTime == cfg.mintStart && lastMintBlock == 0,
+                "5: levelState"
+            );
+            _require(collection.mintPrice() == PRICE_EPOCH0, "5: mintPrice");
+            _require(collection.totalMinted() == 0, "5: totalMinted");
+            _require(collection.totalOwed() == 0 && collection.hookDue() == 0, "5: Collection ledger");
+        }
+        _require(collection.priceOf(1) == PRICE_EPOCH0, "5: priceOf(1)");
         bytes memory table = vm.readFileBinary(PRIMES_BIN);
         _require(collection.primeOf(40) == _word(table, 0), "5: primeOf(40)");
         _require(collection.primeOf(54) == PRIME_54 && _word(table, 14) == PRIME_54, "5: primeOf(54)");
@@ -558,14 +573,26 @@ abstract contract Deployer is CommonBase {
         _require(hook.CAP_DIVISOR() == 125, "5: CAP_DIVISOR");
         _require(hook.LAUNCH_PRICE() == LAUNCH_PRICE, "5: LAUNCH_PRICE");
         _require(hook.TRADING_OPENS_AT() == TRADING_OPENS_AT, "5: TRADING_OPENS_AT");
-        _require(hook.OPEN_GAS_FLOOR() == 500_000, "5: OPEN_GAS_FLOOR");
+        // v1.2: no lazy opening and no gas constant in the hook
+        _require(!_contains(d.hook.code, bytes4(keccak256("OPEN_GAS_FLOOR()"))), "5: OPEN_GAS_FLOOR in Hook");
         _require(hook.feeAt(0) == 500 && hook.FEE_BPS() == 500 && hook.DECAY_WINDOW() == 60, "5: fee");
         _require(hook.INIT_SQRT_PRICE_X96() == INIT_SQRT_PRICE_X96, "5: INIT_SQRT_PRICE_X96");
 
         // 6. Initial state
-        _require(token.totalSupply() == 0 && !token.launchMinted(), "6: Token state");
+        if (unminted) _require(token.totalSupply() == 0, "6: Token supply");
+        _require(!token.launchMinted(), "6: Token launch flag");
         _require(!hook.launched() && !hook.tradingOpen(), "6: Hook launched");
-        _require(hook.launchReserve() == 0 && hook.queue() == 0 && hook.projectDue() == 0, "6: Hook buckets");
+        if (onChain) {
+            // Anyone can send the hook ETH at any time (it becomes launch reserve and project share), so the
+            // buckets need not be zero on chain; they must be covered, and nothing can have been spent.
+            _require(hook.queue() == 0, "6: Hook queue before the pool exists");
+            _require(d.hook.balance >= hook.launchReserve() + hook.projectDue(), "6: Hook buckets not covered");
+            (uint256 funded, uint256 fees, uint256 spent, uint256 burned,) = hook.totals();
+            _require(fees == 0 && spent == 0 && burned == 0, "6: Hook has traded");
+            _require(funded >= hook.launchReserve() + hook.projectDue(), "6: Hook totals");
+        } else {
+            _require(hook.launchReserve() == 0 && hook.queue() == 0 && hook.projectDue() == 0, "6: Hook buckets");
+        }
         _require(hook.capNow() == 0 && hook.launchLiquidity() == 0, "6: Hook cap");
         _require(_poolSqrtPrice(cfg.poolManager, _poolId(d.token, d.hook)) == 0, "6: the pool is already initialised");
         try hook.openPool() {
@@ -595,6 +622,51 @@ abstract contract Deployer is CommonBase {
             }
             vm.revertToState(snapshot);
         }
+    }
+
+    // ------------------------------------------------------------------------------------------ after the broadcast
+
+    function _create2Address(bytes32 salt, bytes32 initCodeHash) internal pure returns (address) {
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), CREATE2_DEPLOYER, salt, initCodeHash)))));
+    }
+
+    /// @notice The post-broadcast verification (SPEC 27.5, v1.2): everything is read back from the chain.
+    ///         `cfg` and `d` are what the manifest of the broadcast says was deployed. Checked here:
+    ///         (a) every address has code, and the hook's address is the CREATE2 address of the init code built
+    ///             NOW from this checkout's artifact and the manifest's arguments, with the manifest's salt - so
+    ///             the hook on chain is that artifact with those constructor arguments, whoever sent it;
+    ///         (b) Token and Collection are the CREATE addresses of the manifest's deployer at the planned
+    ///             nonces, and the creation code hashes of the manifest are those of this checkout;
+    ///         (c) the whole checklist of 27.5 against chain state (`_checklist(cfg, d, true)`).
+    ///         Read-only: run it without `--broadcast`; the probes of points 8 and 9 are simulated and undone.
+    function _verifyDeployed(Config memory cfg, Deployment memory d) internal {
+        _require(d.primes.code.length != 0, "verify: Primes has no code");
+        _require(d.renderer.code.length != 0, "verify: Renderer has no code");
+        _require(d.hook.code.length != 0, "verify: Hook has no code");
+        _require(d.token.code.length != 0, "verify: Token has no code");
+        _require(d.collection.code.length != 0, "verify: Collection has no code");
+
+        bytes32 hookInitCodeHash = keccak256(_hookInitCode(cfg, d.token, d.collection));
+        _require(hookInitCodeHash == d.hookInitCodeHash, "verify: hook init code differs from the manifest");
+        _require(_create2Address(d.hookSalt, hookInitCodeHash) == d.hook, "verify: Hook is not at its CREATE2 address");
+        _require(
+            keccak256(vm.getCode(_hookArtifact(cfg))) == d.hookCreationCodeHash
+                && keccak256(vm.getCode(ART_TOKEN)) == d.tokenCreationCodeHash
+                && keccak256(vm.getCode(_collectionArtifact(cfg))) == d.collectionCreationCodeHash,
+            "verify: the artifacts of this checkout are not the ones the manifest was written from"
+        );
+
+        // nonce plan: [Primes] [Renderer] Hook Token Collection, the first two only if this run deployed them
+        uint256 nonce = d.firstNonce;
+        if (vm.computeCreateAddress(d.deployer, nonce) == d.primes) ++nonce;
+        if (vm.computeCreateAddress(d.deployer, nonce) == d.renderer) ++nonce;
+        _require(vm.computeCreateAddress(d.deployer, nonce + 1) == d.token, "verify: Token address vs deployer nonce");
+        _require(
+            vm.computeCreateAddress(d.deployer, nonce + 2) == d.collection, "verify: Collection address vs deployer nonce"
+        );
+        _require(vm.getNonce(d.deployer) >= nonce + 3, "verify: the deployer's nonce is below the plan's end");
+
+        _checklist(cfg, d, true);
     }
 
     function _word(bytes memory data, uint256 index) internal pure returns (uint256 value) {

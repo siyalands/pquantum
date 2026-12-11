@@ -170,16 +170,33 @@ contract BurnTest is Base {
         assertEq(c.burn(1), uint256(500e18) * 61 / 62);
     }
 
-    function test_burn_transferFailed() public {
+    /// SPEC 11.6 (v1.2): an owner that refuses ETH cannot block its own burn. The reward is minted, the rent
+    /// is credited, the events say so.
+    function test_burn_ownerRefusingEthIsCredited() public {
         _mintMany(12);
         Holder holder = new Holder();
         vm.prank(_owner(1));
         c.transferFrom(_owner(1), address(holder), 1);
         holder.setRejecting(true);
-        vm.expectRevert(ICollection.TransferFailed.selector);
-        holder.exec(address(c), abi.encodeCall(ICollection.burn, (1)));
-        assertEq(c.ownerOf(1), address(holder));
-        assertEq(token.totalSupply(), 0);
+        uint256 rent = c.claimable(1);
+        assertGt(rent, 0);
+        uint256 reward = c.burnReward(1);
+        uint256 balance = address(c).balance;
+        vm.expectEmit(address(c));
+        emit ICollection.Burned(1, address(holder), reward, rent);
+        vm.expectEmit(address(c));
+        emit ICollection.RentDeferred(address(holder), rent);
+        bytes memory ret = holder.exec(address(c), abi.encodeCall(ICollection.burn, (1)));
+        assertEq(abi.decode(ret, (uint256)), reward);
+        vm.expectRevert();
+        c.ownerOf(1);
+        assertEq(token.totalSupply(), reward);
+        assertEq(token.balanceOf(address(holder)), reward);
+        assertEq(c.owed(address(holder)), rent);
+        assertEq(c.totalOwed(), rent);
+        assertEq(address(c).balance, balance, "credited rent stays in the contract");
+        assertEq(address(holder).balance, 0);
+        assertEq(c.totalBurned(), 1);
     }
 
     function test_burn_onlyCollectionMintsToken() public {

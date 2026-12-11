@@ -1,11 +1,11 @@
 {
-  "burn with rent (first TOKEN of the owner)": "113275",
-  "burn with rent (owner already holds TOKEN)": "79075",
-  "burn without rent (own epoch)": "103961",
-  "claim, first claim of the token": "62959",
-  "claim, later claim": "45859",
-  "claimMany, 3 ids (2 paid)": "87576",
-  "flushToHook": "106209",
+  "burn with rent (first TOKEN of the owner)": "113311",
+  "burn with rent (owner already holds TOKEN)": "79111",
+  "burn without rent (own epoch)": "103959",
+  "claim, first claim of the token": "62982",
+  "claim, later claim": "45882",
+  "claimMany, 3 ids (2 paid)": "87622",
+  "flushToHook": "106231",
   "mint 128 bits, returning miner (probe)": "434476",
   "mint 256 bits, returning miner (probe)": "668015",
   "mint 40 bits, returning miner (fixture lock)": "240283",
@@ -20,6 +20,6 @@
   "mint failing: LevelTooLow": "26583",
   "mint failing: OneMintPerBlock": "25142",
   "mint failing: WrongPayment": "26017",
-  "reveal (BLOCKHASH)": "39056",
-  "reveal (history contract)": "46239"
+  "reveal (BLOCKHASH)": "39078",
+  "reveal (history contract)": "46261"
 }

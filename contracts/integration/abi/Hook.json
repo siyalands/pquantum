@@ -140,19 +140,6 @@
   },
   {
     "type": "function",
-    "name": "OPEN_GAS_FLOOR",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "POOL_MANAGER",
     "inputs": [],
     "outputs": [

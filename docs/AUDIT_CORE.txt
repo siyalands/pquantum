@@ -1,0 +1,397 @@
+PQuantum - independent security review of contracts/core
+==========================================================
+Date: 2026-12-12
+Scope: contracts/core/src - Lock.sol, Collection.sol, Renderer.sol, interfaces/*, testnet/TestnetCollection.sol,
+       testnet/PlaceholderRenderer.sol. The core <-> hook boundary seen from the collection.
+       Reference: docs/SPEC.md v1.1 (SPEC_CHANGES.txt, INTEGRATION_REPORT.txt, core/SPEC_ISSUES.txt for history).
+Out of scope: contracts/market (Token, Hook) - another reviewer. I read Hook.receive()/openPool() and
+       Token.mint() only as far as the boundary needs.
+Method: full read of the sources; my own Foundry tests and PoCs in contracts/core/test/audit/ (58 tests, all
+       passing; nothing in src/ or in the existing tests was changed); my own pure-Python reference of SPEC
+       sections 4-7 (written from the SPEC, not from sim/) for number-theory checks. Existing tests, comments
+       and reports were not taken as evidence; where I ran an existing suite I say so.
+       Nothing was committed, deployed or sent to a network; .env was not read.
+
+Run the PoCs:   cd contracts/core && forge test --match-path "test/audit/*" -vv
+
+
+SUMMARY
+-------
+  critical 0   high 0   medium 1   low 3   info 9
+
+No way was found to mint without solving the lock, to mint with less work than the level implies, to steal or
+replay a solution, to take ETH that is owed to someone else, to make the contract insolvent, or to make mint /
+claim / burn revert for ever. The one medium finding is the seed source (already an open point of the SPEC);
+the lows are small design edges, two of which have a free fix that should be made before the code is frozen.
+
+
+FINDINGS
+========
+
+M-1  The builder of block B+1 chooses the seed (and so the tier) of the token minted in block B
+----------------------------------------------------------------------------------------------
+Severity:  medium (art / rarity only, no ETH at risk; acknowledged in SPEC 13.5 and open point 26.1 -
+           this entry demonstrates and prices it so that the owner decides knowingly)
+Code:      Collection.sol:693-710 (_targetHash), 713-731 (_reveal: seed = H(TAG_SEED, commit, blockhash(B+1)))
+Scenario:  The seed is a pure function of the commit (public once the mint is in the mempool) and the hash of
+           the next block. Whoever builds block B+1 can vary the header (extra-data, transaction order) and
+           recompute keccak off-chain until the tier is what they want. Spectrum is 327/65536 = 0.5 %, so
+           about 200 header variants are enough: microseconds of work. Two or three builders build most
+           mainnet blocks, and the mint only has to be in block B (any builder), so a miner who is a builder,
+           or who pays one, picks the rarest tier for every token they mint; every other miner gets 0.5 %.
+           All seven trait slots can be chosen the same way (a full "best" screen is a few thousand tries).
+           The same party can also deny a rare outcome to somebody else's token.
+PoC:       AuditReveal.t.sol :: test_audit_poc_blockBuilderChoosesRarestTier
+           (231 candidate hashes tried until the real Renderer returns Tier = Spectrum for the token).
+Fix:       There is no cheap complete fix with BLOCKHASH. Options, best first:
+           (a) accept and say so publicly (the SPEC's recommendation); or
+           (b) reduce what is worth buying: make no tier rarer than a few per cent, or make rarity depend on
+               something a builder cannot choose (for example the lock level / epoch, which are paid for
+               with work), keeping the seed for look only; or
+           (c) hashing several later blocks, H(commit, blockhash(B+1), ..., blockhash(B+k)), does NOT help:
+               the builder of the last block still chooses. Not recommended.
+           Whatever is chosen, the miner documentation should not call the seed "unpredictable" without
+           this qualification.
+
+
+L-1  The fallback seed is known before the mint; a holder gets the better of two draws if nobody reveals
+--------------------------------------------------------------------------------------------------------
+Severity:  low
+Code:      Collection.sol:696 (age > HISTORY_WINDOW => fallback), 721-723
+           (seed = H(TAG_SEED_FALLBACK, commit)); Lock.sol:325-327 (commit = H(TAG_COMMIT, root, k))
+Scenario:  SPEC 13.5 says the holder "knows both candidates one block after minting". It is stronger than
+           that: the fallback seed depends on the commit alone, and the commit is known to the miner as soon
+           as the lock is solved, before any transaction exists. So
+           (1) a miner with a stock of solved locks knows each lock's fallback screen in advance. Of the 200
+               fixture locks 11 have a Cobalt fallback (3.5 % tier); one in 200 would be Spectrum.
+           (2) After minting in block B the holder sees the block-hash seed at B+1. If it is better, they
+               call reveal(); if the fallback is better they do nothing. If no mint and no third-party
+               reveal happens for 8192 blocks (27.3 h) the fallback is fixed (by anybody's reveal or by the
+               next mint's auto-reveal).
+           The option only exists while minting is stalled and nobody spends ~50k gas, so it is weak in a
+           busy collection; but the floor rises 2 bits per epoch (work x2 per epoch), so day-long gaps
+           between mints are the normal state of later epochs with a small crowd, and then the last token
+           is always the one still sealed.
+PoC:       AuditReveal.t.sol :: test_audit_poc_fallbackSeedKnownBeforeMint,
+           test_audit_poc_stockOfLocksHasRareFallbacks, test_audit_autoRevealAppliesFallbackAfterGap
+Fix:       Make the fallback worthless to wait for. Cheapest: in Renderer._traits, when fallbackSeed is true
+           force the tier to 0 (Slate) (one line: `if (fallbackSeed) t[TIER] = 0;` before the clash rules,
+           mirrored in generator.js) - the "Seed: Fallback" attribute already marks such tokens. Then waiting
+           can only lose. Operationally: the site or any keeper should call revealMany for sealed tokens;
+           the checklist should include a keeper.
+
+
+L-2  ETH sent with approve / transferFrom / safeTransferFrom is lost for ever
+-----------------------------------------------------------------------------
+Severity:  low (user error, but permanent and avoidable at no cost)
+Code:      Collection.sol:19 (inherits Solady ERC721, whose approve, transferFrom and both safeTransferFrom
+           are `public payable virtual`); no function can send the surplus anywhere.
+Scenario:  A wallet, script or marketplace router attaches value to one of the four functions (several
+           routers forward msg.value to the token call). The call succeeds, the ETH stays in the collection
+           and is in nobody's claimable(): 3 ETH stranded in the PoC. SPEC 11.5 / core SPEC_ISSUES 7 accept
+           this and say the alternative costs 20k gas per mint; that is not so.
+PoC:       AuditEconomy.t.sol :: test_audit_poc_payableTransfersStrandEth
+Fix:       Keep Solady and override the four functions:
+               function approve(address a, uint256 id) public payable override {
+                   if (msg.value != 0) revert WrongPayment(); super.approve(a, id); }
+           (same for transferFrom and the two safeTransferFrom; safeTransferFrom(3 args) calls
+           transferFrom internally, so guarding transferFrom and approve is enough, but guard all four for
+           clarity). Cost: one CALLVALUE check, no storage, no effect on mint gas.
+
+
+L-3  Rent is pushed to the owner: a token whose owner cannot receive ETH cannot be burned or claimed, and
+     one such owner reverts a whole claimMany batch
+----------------------------------------------------------------------------------------------------------
+Severity:  low
+Code:      Collection.sol:565 (claim), 590 (claimMany), 650 (burn): `if (!_sendValue(owner, ...)) revert`
+Scenario:  (a) The token sits in a contract without a payable receive (a vault, an escrow, a multisig
+           module, a lending pool, the hook itself). As soon as the token has 1 wei of rent, burn() reverts
+           TransferFailed - the TOKEN reward cannot be taken either - and claim() reverts. The only way out
+           is to transfer the token to an account that accepts ETH; a contract that cannot transfer it has
+           lost reward and rent.
+           (b) An operator (approved for all by several owners, e.g. a claiming service) calls
+           claimMany([..]); one owner that refuses ETH (on purpose or not) reverts the whole batch, so the
+           operator has to find and drop the bad id.
+           No third party can exploit this against a normal holder; it is a liveness edge for contract
+           holders, and it cannot be repaired after deployment.
+PoC:       AuditEconomy.t.sol :: test_audit_poc_burnBlockedForOwnerRefusingEth,
+           test_audit_poc_claimManyBlockedByOneOwner
+Fix:       On a failed send, credit instead of reverting:
+               mapping(address => uint256) public owed;     // included in the solvency invariant
+               if (!_sendValue(owner, amount)) { owed[owner] += amount; emit RentDeferred(owner, amount); }
+               function withdrawOwed(address to) external nonReentrant { ... msg.sender's credit to `to` ... }
+           This is the same pattern the contract already uses for the hook (hookDue). If that is too much
+           change, at least do it in burn() (so the reward is never blocked) and document (b).
+
+
+I-1  The collection <-> hook push: measured margins (no issue found)
+--------------------------------------------------------------------
+Code:      Collection.sol:503-515 (_fundHook), 533-537 (_sendValue: all gas, return data not copied)
+What I measured (AuditHook.t.sol):
+  - With a hook double whose receive() costs more than the real `_fund` (three storage writes and an event),
+    I tried every gas limit from 60k to 400k in steps of 250 for mint 1, 9 (join), 10, 25 (join) and 31:
+    every attempt either reverted as a whole or minted with the hook funded. No gas limit produces a
+    successful mint with the ETH deferred. (test_audit_noForcedDeferralByGasLimit)
+  - A deferral can be forced by the minter only if the hook's receive() needs, outside any try/catch of its
+    own, more than roughly 500k gas (no deferral at a need of 500k, deferral possible at 700k).
+    The real receive() does its accounting first and runs the lazy openPool() as a guarded self-call, so the
+    part that can fail the push is about 30-50k: a factor of ten below the threshold. SPEC 11.4 / A36 holds.
+    (test_audit_deferralThresholdOfHookGas)
+  - A hook that burns all gas cannot stop mints: the share is deferred, hookDue accumulates and stays
+    covered, flushToHook reverts cleanly. The price is the minter's gas: the cheapest successful limit in
+    that state was 640k (harness, no lock check), all of it burned.
+    (test_audit_blackHoleHookOnlyDefers)
+  - During the push the hook sees the final state (totalMinted, owner, mintedAt, balance = rent only) and
+    every state-changing entry point (mint, claim, claimMany, burn, reveal, revealMany, flushToHook)
+    answers Reentrancy. (test_audit_hookSeesFinalStateAndCannotReenter)
+Remark for the market reviewer / owner: this margin is a property of Hook.receive(). It must stay "cheap
+accounting, then at most one guarded self-call" - which is what the code I read does.
+
+I-2  Burn: Token.mint is an external call before the rent transfer
+------------------------------------------------------------------
+Code:      Collection.sol:649-650. State is final before both calls and the guard is held, so this is safe
+           with the Token as written (plain _mint, COLLECTION-only). If Token.mint ever reverted, every burn
+           with a reward would revert while claims keep working. Nothing to change.
+
+I-3  A solved lock's curve is not strictly unique (SPEC 5.1 wording)
+-------------------------------------------------------------------
+Code:      Lock.sol:77-80 (b = H(TAG_B, root) mod p)
+           SPEC 5.1 / A1: "a table built for one lock is useless for any other lock". Two roots with the same
+           b give the same group (with different G and P). Finding a second root for a given b costs about
+           p hash evaluations (2^54 at the lowest planned level against 2^27 group operations for the solve),
+           and a birthday pair costs about 2^(level/2) hashes and saves at most a factor sqrt(2) on two
+           solves plus one point count. Not an attack at any level; the sentence in the SPEC is an
+           overstatement. Likewise P == G (k = 1) needs about p/3 counters. No change needed.
+
+I-4  `_checkLock` is virtual and a no-check harness artifact is built next to the real one
+------------------------------------------------------------------------------------------
+Code:      Collection.sol:255-269; test/utils/Harness.sol (CollectionHarness, mode 1 accepts any (n, k)).
+           The deployed contract is Collection itself and the deploy checklist (SPEC 27.5 point 1) compares
+           runtime code hashes, so this is only a note: the checklist's dry run (point 9) cannot tell the
+           harness from the real contract (NotStarted comes first); the code-hash line is the one that
+           protects against deploying the wrong artifact. Keep it mandatory.
+
+I-5  Approved operators can burn
+--------------------------------
+Code:      Collection.sol:596-600, 636. burn() and claim() accept "owner or approved"; proceeds go to the
+           owner. An address approved for all (a marketplace conduit) can therefore destroy the NFT, turning
+           it into TOKEN + rent for the owner. It can already transfer the token away, so this adds no theft
+           path, but holders should know that an approval includes the burn.
+
+I-6  Rent travels with the token only while unclaimed
+-----------------------------------------------------
+Code:      Collection.sol:559-566. A seller can claim() in the block before a sale settles; the buyer gets
+           the token with zero rent. Marketplaces show no rent, so this is a documentation point for the
+           site (show claimable() next to a listing).
+
+I-7  Gas estimates near state changes
+-------------------------------------
+           The cost of a mint depends on state that can change between estimate and inclusion: an epoch
+           join (+ about 45-60k), zero / one / two auto-reveals (about 25-50k each), a pending hookDue, and at
+           the gate the lazy opening (which an eth_estimateGas result never includes - SPEC A27). A mint
+           sent with a bare estimate can run out of gas; the solution is not lost (serial stays free,
+           checked in test_audit_noMintWithoutTheExactSolution). The miner should add a fixed margin
+           (>= 150k) and, around mint 1016, the opening's gas.
+
+I-8  Renderer: `memory-safe` assembly that parks the free-memory pointer
+------------------------------------------------------------------------
+Code:      Renderer.sol:595-618 (_base64 writes its alphabet over 0x1f..0x5e, i.e. over the free-memory
+           pointer, and restores it before leaving the block). This works - no allocation happens in
+           between, and my fuzz and offline decoding found no fault - but it is outside what Solidity
+           documents as memory-safe (only 0x00-0x3f is scratch). It is the Solady idiom; with via-IR the
+           risk is a future compiler moving stack variables to memory around such a block. The compiler is
+           pinned (0.8.35), so: no change, but do not rebuild with another compiler version without
+           re-running the differential tests.
+
+I-9  Documentation that no longer matches
+-----------------------------------------
+  - SPEC 25 says no test deploys Collection, Token and Hook together. contracts/integration does
+    (I ran its Local suite as it is: 23 tests pass, including the lazy opening inside the 1016th real mint).
+  - SPEC 11.3 / 12 put the RentClaimed / Burned events after the ETH transfer; the code emits them before
+    (Collection.sol:564, 648). Harmless (checks-effects-interactions), but indexers reading the SPEC
+    literally will see the opposite order relative to events of the receiver.
+  - SPEC 13.5 understates the fallback (see L-1).
+  - SPEC 6.1 argues the pseudoprime case with "2^32 point counts". The stronger and simpler fact is that
+    the bases are a function of n alone, so for each level the set of acceptable composites is fixed; see
+    "Order proof" below.
+
+
+WHAT I CHECKED AND FOUND SOUND
+==============================
+
+Lock (Lock.sol)
+---------------
+Derivation and binding. root = H(TAG_ROOT, chainId, collection, miner, level, serial, counter) with every
+  field a full word; tags equal keccak256 of the SPEC strings (test_audit_mrBaseVectors). My Python reference
+  re-derives b, G, P and verifies n*G = O, k*G = P and the commit for all 200 fixture locks with independent
+  affine arithmetic: 200 of 200 agree with the fixtures, and the contract accepts the same ones. A known
+  solution fails from another sender, serial, counter, level, chain id and collection address, and with
+  k = 0, n, k+n, n-k, k+1, and n = p, 2n, 3n, n+2, 1, 0; the failed attempts leave the serial free; the exact
+  solution then mints once and its replay is SerialUsed (test_audit_noMintWithoutTheExactSolution). The
+  serial bitmap does not alias across words or miners (test_audit_serialBitmapNoAliasing).
+  Front-running: the lock is bound to msg.sender, so calldata seen in the mempool is useless to anyone else;
+  the only thing a front-runner can do is spend a solved lock of their own to take the block
+  (OneMintPerBlock), which costs the victim a cheap revert. Accepted in the SPEC (A7); I agree.
+
+Order proof. If n is prime, n*G = O and G != O give ord(G) = n, n divides #E, and Hasse leaves room for one
+  multiple only, so #E = n: prime order, cyclic, P in <G>, k unique. So the only cheats are (i) a composite n
+  that passes 16 Miller-Rabin rounds, (ii) a weak prime-order curve.
+  (i) The bases are H(TAG_MR, n, i): fixed once n is fixed, so a given composite either passes or does not -
+      it cannot be retried. A random G has order #E / (small cofactor), whose only multiple in the Hasse
+      interval is #E, so n must be the true order of the curve. The attacker needs a composite inside one of
+      the 217 Hasse intervals that fools its own 16 bases, and then a curve with exactly that order (about
+      4*sqrt(p) counters, each a scalar multiplication: more work than the honest solve), for a gain of at
+      best n^(1/4) instead of n^(1/2).
+      Checked: every odd composite in the Hasse intervals of levels 40-44 (19.8 million numbers, exhaustive,
+      against sympy): none passes even the first round, no true prime is rejected. The worst-case families
+      n = a*(r(a-1)+1) (r = 2..199) and (6m+1)(12m+1)(18m+1) inside the Hasse interval of every one of the 217
+      levels: 28 such composites exist, the best passes one round. In Solidity: isPrime equals deterministic
+      13-base Miller-Rabin on 3000 random n below 2^81, rejects 3000 random products of two/three factors up
+      to 256 bits, rejects the published strong pseudoprimes to the first 4..13 primes, Carmichael numbers,
+      p^2 and p(2p-1) (AuditMisc / AuditLock tests).
+  (ii) Anomalous (n = p), even order (includes supersingular n = p+1 and every curve with a 2-torsion point),
+      embedding degree <= 32 are rejected; j = 0 and j = 1728 cannot occur with a = -3, b != 0; b in
+      {0, 2, p-2} (singular or excluded) is BadCurve. The embedding loop equals brute force on 1000 fuzzed
+      (p, n) (testFuzz_audit_embeddingDegree); the Hasse test equals t^2 <= 4p on 1000 fuzzed inputs and does
+      not overflow at 256 bits (testFuzz_audit_hasseExact, test_audit_orderShapeAt256BitsNoOverflow).
+      Beyond these classes no weakness of prime-order curves over prime fields is known; an embedding degree
+      of 33 or more puts the MOV target in a field of >= 33 * level bits, harder than the curve at every
+      level.
+  Counter grinding: each counter is an independent random curve; nothing in the derivation lets the miner
+  steer G towards P (independent hashes; P = G needs about p/3 tries) or reuse work across locks (I-3).
+
+Primes. data/primes.bin: 217 primes, SHA-256 and code hash as in the SPEC (recomputed), each of exactly
+  `level` bits, each = 3 mod 4, each prime (sympy), p + 1 + 2 sqrt(p) < 2^level for all (so no order needs
+  more than 256 bits).
+
+Arithmetic. Lock.mul against an independent affine double-and-add (right-to-left, modexp inverses): 400
+  fuzzed (level, curve, k) and 200 more at 256 bits with additivity (k1+k2)G = k1 G + k2 G; all 256 scalar bit
+  lengths at 256 bits; 0, 1, n-1, n, n+1, n+2, 2n, 2n+2 on 29 fixture curves (the accumulator meets G and -G);
+  points of order two (y = 0) at 25 levels. Doubling is dbl-2001-b for a = -3, mixed addition is the
+  standard one; h == 0 is split into doubling / infinity; Z = 0 only ever means infinity because p is prime.
+  All operands of sub(p, .) are reduced. modexp: fixed 32/32/32 layout, reverts on failure, modulus never 0.
+  hashToCurve: y is checked by squaring; rhs = 0 returns (x, 0), which then fails n*G = O (odd n).
+  Gas of the check up to n*G: 189k / 227k / 292k / 377k at 96 / 128 / 192 / 256 bits; a full mint at 256 bits
+  is well under 1M, far below the 2^24 transaction cap (test_audit_mintGasAtHighLevels).
+
+Controller
+----------
+  _currentLevel equals my own reading of SPEC 9 on 1000 fuzzed (stored, last, epoch, t, START_BITS), including
+  t < last and huge idle times; 150 random 60-mint schedules (gaps 0 s .. 5.5 h, any START/LAUNCH) keep
+  currentLevel / requiredBits / levelState equal to the model, accept exactly ceil(level/240) and refuse one
+  bit less, keep storedLevel <= 61500, and refuse a second mint in the block. SPEC worked values and the
+  relief table reproduce. The floor is capped at 256 bits; relief is at most 480 units, never below
+  START_BITS, and ends with the mint that uses it (lastMintTime resets), so it cannot be chained. The level can
+  exceed the table only for up to 60 s after a 256-bit mint (test_audit_levelAboveTableIsTransient).
+  Timestamps: only block.timestamp differences are used; on mainnet a proposer cannot move them. No
+  subtraction can underflow (unchecked block: floor >= 9600 > 480). Casts: storedLevel <= 61500 in uint32,
+  ids in uint48 (one mint per block).
+
+Economy (Collection.sol)
+------------------------
+  Epoch and price boundaries (ids 1, 8, 9, 24, 25, 56, 57, ..., 1016, 1017, 8184, 8185) match SPEC 10.
+  Split: toLive + toHook = price exactly (deadCut is exact: 4.2e12 per dead token); epoch 0 and "nobody
+  alive" send everything to the hook and strand nothing; an epoch joins in the first mint of the next one,
+  before that mint's rent, and the last token of an epoch cannot be burned before then, so liveEligible is
+  never 0 at a join and `created - live` cannot underflow.
+  Invariant test of my own (40 runs x 220 calls: random mint bursts, burn, claim, claimMany with duplicates,
+  transfers, hook rejecting / accepting, flush, a holder that refuses ETH), after every call:
+      balance >= sum(claimable) + hookDue                                      (SPEC 11.5)
+      ETH paid in == ETH at the hook + rent paid out + balance                 (conservation, to the wei)
+      liveEligible == living tokens of joined epochs; totalSupply == living tokens
+      balance - owed - hookDue <= claims + burns + living + minted wei         (only rounding dust remains)
+      every claim / burn pays exactly claimable(); a transfer does not change claimable()
+  (AuditEconomy.t.sol :: invariant_audit_solvencyAndConservation).
+  Double claim, claim by the previous owner, claim of a burned token, claimMany with one id five times,
+  burn gates (NoNextMintYet, TooFresh at +599 s / ok at +600 s, NotOwnerOrApproved, NoSuchToken), the burn
+  reward curve (monotone, continuous at epoch borders, <= 1000, SPEC check values) behave as specified.
+  Reentrancy: a rent receiver that re-enters claim / burn / flushToHook / reveal / mint gets Reentrancy; an
+  owner that transfers the token away inside its payout (the ERC-721 functions are not guarded, by design)
+  cannot be paid twice - the cursor is written first (test_audit_transferDuringPayoutNoDoublePay). The
+  transient guard is released after normal returns, reverts and failed inner calls, and two guarded calls in
+  one transaction work (test_audit_twoGuardedCallsInOneTransaction, test_audit_guardNeverSticks).
+  Token record: the 96 extra bits (40 time, 40 block, 14 level, 2 flags; no overlap) survive transfer,
+  safeTransfer, reveal and burn (test_audit_recordSurvivesTransferRevealBurn); mint uses no receiver callback.
+  Denial of service: mint has no loop over supply (auto-reveal: at most 2 reveals / 8 steps); nothing in
+  steps 9-13 can revert persistently; a failing hook defers; claim / burn of one token cannot be blocked by
+  anyone but its own owner (L-3). ERC-2981: 5 % to the hook for every id, no setter.
+
+Seed and reveal
+---------------
+  Against the EIP-2935 runtime code itself (etched; its get / set behaviour is checked first): target block
+  not yet mined and the target block itself -> RevealTooEarly; ages 1 and 256 use BLOCKHASH, 257 and 8191 use
+  the history contract, 8192 gives the fallback; all five seeds equal the SPEC formulas
+  (test_audit_windowsAgainstRealHistoryContract). Inside the window nobody can force the fallback: about 700 gas
+  limits from 5k to 150k either revert or reveal with the real hash (test_audit_gasStarvationCannotForceFallback);
+  a missing, reverting, 64-byte or zero-returning history contract gives HashUnavailable for explicit reveals
+  and only stalls the auto-reveal cursor, while mints continue (test_audit_unavailableHistoryDelaysOnly).
+  The Yul `and(eq(returndatasize(), 0x20), staticcall(...))` evaluates the call first (right-to-left), as
+  those tests confirm. Burned tokens can be revealed; ids 0 and > totalMinted are NoSuchToken.
+  Who can bias: the builder of block B+1 (M-1); the holder through inaction when nobody else acts (L-1);
+  nobody else, and nobody after the fact.
+
+Renderer
+--------
+  1000 fuzzed inputs from the collection's ranges and 1000 arbitrary TokenData (any level, epoch, time, id):
+  never reverts, always returns a well-formed ABI string starting with the data-URI prefix. 4000 dense
+  seeds at level 256 with maximal numbers: largest URI 15 121 bytes, working memory about 37 KB of the 64 KB
+  reserved, 1.5M gas for the worst screen (an eth_call). 160 sample URIs plus contractURI decoded off-chain:
+  base64 -> valid JSON (name, description, image, attributes) -> base64 -> well-formed XML, printable ASCII
+  only. No user-controlled text reaches the JSON or the SVG; the only character that needs escaping (the ">"
+  prompt) is escaped in the SVG and legal in JSON. Levels outside 40..256 print no prime instead of reverting.
+  (AuditRenderer.t.sol). I did not re-run the byte-for-byte comparison with the JS generator myself beyond
+  the existing Renderer.t.sol, which passes in the full run.
+
+Testnet variants
+----------------
+  TestnetCollection and PlaceholderRenderer revert in the constructor on chain id 1 and deploy on Sepolia's
+  id; the runtime code of Collection contains neither the sweep() nor the SWEEPER() selector, while
+  TestnetCollection's does (test_audit_testnetVariantsCannotReachMainnet). TestnetCollection adds only the
+  immutable and sweep(); it overrides nothing. The deploy library picks the artifact by a `testnet` flag and
+  refuses the testnet set on chain id 1 a second time. Collection's own constructor accepts any renderer with
+  code - the "real renderer only" rule lives in the deploy script, which is acceptable.
+
+Full run: all 229 tests of contracts/core (171 existing + 58 audit) pass together.
+
+
+WHAT I COULD NOT VERIFY
+=======================
+  - Anything on a live network: that EIP-2935, EIP-1153 and the EIP-7883 MODEXP price are active on mainnet
+    and Sepolia as assumed; the EIP-2935 bytecode in my tests was typed from the EIP and checked for
+    behaviour, not compared with the code at the address on-chain. The deploy checklist should compare it.
+  - The Hook and Token internals (other reviewer). My boundary statements assume Hook.receive() and
+    Token.mint() as they are in contracts/market/src today.
+  - The miner-side cost claims (point counting, 7 s at 54 bits) and the simulations of section 21.
+  - The pseudoprime argument is exhaustive only for levels 40-44 and for the two worst-case families at all
+    levels; for general composites at higher levels it rests on the standard bounds (per-level acceptance
+    probability of the order of 2^-32 or less) and not on enumeration.
+  - How marketplaces rasterise the SVG; behaviour of real wallets' gas estimation (I-7 is by reasoning plus
+    the measured gas differences).
+  - Block-builder behaviour for M-1 is reasoned from how blocks are built; the PoC shows the on-chain half
+    (the seed follows whatever hash the builder produces).
+  - Unconfirmed, no PoC, by argument only: I-3 (cost figures), I-5, I-6.
+
+
+OVERALL
+=======
+The core contracts do what the SPEC says, and the parts that hold ETH (split, rent ledger, deferral, burn)
+closed to the wei under random testing. I found nothing that blocks a mainnet deployment of Lock.sol or of
+the accounting. Before the bytecode is frozen I would:
+  1. decide M-1 knowingly (accept publicly, or flatten / re-key the rare tier);
+  2. apply the two free fixes: L-1 (fallback can never be rarer than the base tier) and L-2 (refuse value on
+     the four payable ERC-721 functions);
+  3. decide L-3 (credit instead of revert on a failed rent payout), at least for burn();
+  4. after any of these changes, re-run test/audit and the renderer differential tests, and keep the
+     code-hash line of the deployment checklist mandatory.
+With 2 done and 1 and 3 decided, I consider contracts/core fit for mainnet from a security point of view,
+subject to the market review and to the SPEC's own requirement of a rehearsal on Sepolia.
+
+Files added by this review (tests only):
+  contracts/core/test/audit/AuditLock.t.sol        11 tests
+  contracts/core/test/audit/AuditMisc.t.sol         7 tests
+  contracts/core/test/audit/AuditController.t.sol   6 tests
+  contracts/core/test/audit/AuditEconomy.t.sol     12 tests + 1 invariant
+  contracts/core/test/audit/AuditHook.t.sol         6 tests
+  contracts/core/test/audit/AuditReveal.t.sol       9 tests
+  contracts/core/test/audit/AuditRenderer.t.sol     5 tests
+  contracts/core/test/audit/AuditGas.t.sol          1 test

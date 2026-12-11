@@ -1,6 +1,6 @@
 // PQuantum "Terminal" reference renderer.
 //
-//   PQTerminal.render(token, opts) -> SVG string         PQTerminal.traits(seedHex) -> { tier, readout, ... }
+//   PQTerminal.render(token, opts) -> SVG string         PQTerminal.traits(seedHex, fallbackSeed) -> { Tier, Readout, ... }
 //   PQTerminal.metadata(token) -> JSON string            PQTerminal.tokenURI(token) / contractURI() -> data: URI
 //
 // This file is the reference for contracts/core/src/Renderer.sol: the contract's tokenURI and contractURI are
@@ -55,7 +55,10 @@
       prompt: pick(TR.prompt, s)
     };
   }
-  function traitIndex(s) {
+  // A fallback seed (SPEC 13.5) draws nothing: it depends on the commit alone, which the miner knows before the
+  // mint, so every slot keeps its base value (index 0) and only the dump and the readout show the seed.
+  function traitIndex(s, fallbackSeed) {
+    if (fallbackSeed) return { tier: 0, readout: 0, chrome: 0, effect: 0, polarity: 0, cursor: 0, prompt: 0 };
     var t = traitIndexRaw(s);
     if (t.tier === 3) { t.effect = 0; t.polarity = 0; }            // Paper is ink: no CRT effects, no reverse
     if (t.tier === 5) t.polarity = 0;                              // Spectrum keeps its dark ground
@@ -65,8 +68,8 @@
     }
     return t;
   }
-  function traits(seedHex) {
-    var t = traitIndex(seedBytes(seedHex)), o = {};
+  function traits(seedHex, fallbackSeed) {
+    var t = traitIndex(seedBytes(seedHex), fallbackSeed), o = {};
     o.Tier = TR.tier.values[t.tier].name;
     o.Readout = TR.readout.values[t.readout].name;
     o.Chrome = TR.chrome.values[t.chrome].name;
@@ -191,7 +194,7 @@
     var showLevel = opts.showLevel !== false;
     var revealed = !!token.revealed;
     var s = seedBytes(revealed ? token.seed : "0");
-    var t = revealed ? traitIndex(s) : { tier: 0, readout: 0, chrome: 0, effect: 0, polarity: 0, cursor: 0, prompt: 0 };
+    var t = revealed ? traitIndex(s, !!token.fallbackSeed) : { tier: 0, readout: 0, chrome: 0, effect: 0, polarity: 0, cursor: 0, prompt: 0 };
     var pal = TR.tier.values[t.tier], sp = t.tier === 5 ? TR.spectrum : null;
     var bg = pal.bg, fg = pal.fg, ac = pal.accent;
     if (t.polarity === 1) { bg = pal.fg; fg = pal.bg; ac = pal.bg; }
@@ -309,7 +312,7 @@
   function metadata(token) {
     var revealed = !!token.revealed, a = [], i, t;
     if (revealed) {
-      t = traitIndex(seedBytes(token.seed));
+      t = traitIndex(seedBytes(token.seed), !!token.fallbackSeed);
       for (i = 0; i < SLOTS.length; i++) a.push(attrText(SLOTS[i][0], TR[SLOTS[i][1]].values[t[SLOTS[i][1]]].name));
     }
     a.push(attrText("Seed", !revealed ? "Sealed" : token.fallbackSeed ? "Fallback" : "Blockhash"));

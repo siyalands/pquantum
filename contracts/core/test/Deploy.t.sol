@@ -187,7 +187,7 @@ contract DeployTest is Base {
     /// The complete external surface of the mainnet contract: SPEC 17.1 plus the standard ERC-721 / ERC-165 /
     /// ERC-2981 functions. Nothing else exists: no owner, no setter, no sweep, no withdrawal.
     function _specSurface() internal pure returns (string[] memory s) {
-        s = new string[](71);
+        s = new string[](75);
         uint256 i;
         // mining
         s[i++] = "mint(uint16,uint64,uint64,uint256,uint256)";
@@ -236,6 +236,10 @@ contract DeployTest is Base {
         s[i++] = "burnedInEpoch(uint256)";
         s[i++] = "hookDue()";
         s[i++] = "flushToHook()";
+        s[i++] = "owed(address)";
+        s[i++] = "totalOwed()";
+        s[i++] = "withdrawOwed()";
+        s[i++] = "withdrawOwedTo(address)";
         // wiring
         s[i++] = "PRIMES()";
         s[i++] = "RENDERER()";
@@ -317,6 +321,17 @@ contract DeployTest is Base {
         assertEq(c.hookDue(), 0);
         vm.expectRevert(ICollection.NothingToClaim.selector);
         c.flushToHook(); // the forced ETH cannot be pushed anywhere
+        // nor withdrawn as a credit: nobody is owed anything, and the ERC-721 functions take no value
+        assertEq(c.totalOwed(), 0);
+        vm.expectRevert(ICollection.NothingToClaim.selector);
+        c.withdrawOwed();
+        vm.expectRevert(ICollection.NothingToClaim.selector);
+        c.withdrawOwedTo(address(this));
+        vm.deal(address(0xB0B), 1 ether);
+        vm.prank(address(0xB0B));
+        vm.expectRevert(ICollection.WrongPayment.selector);
+        c.approve{value: 1}(address(0xA9), 1);
+        assertEq(address(c).balance, balance);
     }
 
     // ------------------------------------------------------------------------------------------ testnet variant
