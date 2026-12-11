@@ -1,0 +1,13 @@
+{
+  "beforeMintStart": true,
+  "chainId": 11155111,
+  "checklist": "SPEC 27.5 passed against chain state",
+  "collection": "0x9536fC95A836848aD83a2f4E138871f6Fe92f50c",
+  "collectionRuntimeCodeHash": "0x0182844a31a9c078e4389b62553fcc0f3560f045e98a02e7c31a80e529d7751a",
+  "hook": "0x8219c23ac09ffd4909760bB4de363A651c3A2aCC",
+  "hookRuntimeCodeHash": "0x63c54ed82f1262a2851aee368b6f193e3745e2c1f929a0b5553fb3f70c8e8fbc",
+  "token": "0x55251D952fb0e7E959155cFcB2D4f8457E8720EE",
+  "tokenRuntimeCodeHash": "0x8fd486d5bb4ea8e28c8f8590b2dbeda1814a4d977e44607e5a697ad53055f1a2",
+  "verifiedAtBlock": 12318280,
+  "verifiedAtTimestamp": 1797026304
+}
