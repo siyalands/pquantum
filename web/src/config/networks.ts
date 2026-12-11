@@ -1,30 +1,34 @@
-// What the site knows about each chain besides the deployment manifest: public RPC endpoints (tried in order,
-// with fallback), the block explorer, and Uniswap v4 periphery addresses used for read-only pool data.
-//
-// RPC endpoints can be overridden without a rebuild in the footer ("RPC settings", stored in localStorage) and at
-// build time with VITE_RPC_URLS_<chainId>="https://a,https://b".
+// What the site knows about each chain besides the deployment manifest: the block explorer, Uniswap v4 periphery
+// addresses used for read-only pool data, and the public RPC endpoints (src/config/rpc-endpoints.json, verified by
+// `npm run check:rpc`). This module is deliberately free of viem/wagmi so the first paint does not load them.
 //
 // Uniswap addresses: read from developers.uniswap.org/contracts/v4/deployments on 2026-12-11. PoolManager and WETH
 // also appear in the deployment manifest and SPEC 27.6.
 
-import type { Address, Chain } from 'viem';
-import { mainnet, sepolia } from 'viem/chains';
+import endpoints from './rpc-endpoints.json';
+
+type Address = `0x${string}`;
+
+export interface RpcEndpoint {
+  url: string;
+  operator: string;
+  /** Largest eth_getLogs block range the endpoint accepted when checked; 0 = never send logs to it. */
+  logRange: number;
+}
 
 export interface NetworkMeta {
-  chain: Chain;
+  chainId: number;
   name: string;
   testnet: boolean;
-  defaultRpcs: string[];
   explorer: string;
   uniswap: { poolManager: Address; stateView: Address; universalRouter: Address };
 }
 
 export const NETWORKS: Record<number, NetworkMeta> = {
   1: {
-    chain: mainnet,
+    chainId: 1,
     name: 'Ethereum',
     testnet: false,
-    defaultRpcs: ['https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth', 'https://mainnet.gateway.tenderly.co'],
     explorer: 'https://etherscan.io',
     uniswap: {
       poolManager: '0x000000000004444c5dc75cB358380D2e3dE08A90',
@@ -33,10 +37,9 @@ export const NETWORKS: Record<number, NetworkMeta> = {
     },
   },
   11155111: {
-    chain: sepolia,
+    chainId: 11155111,
     name: 'Sepolia',
     testnet: true,
-    defaultRpcs: ['https://ethereum-sepolia-rpc.publicnode.com', 'https://sepolia.gateway.tenderly.co', 'https://1rpc.io/sepolia'],
     explorer: 'https://sepolia.etherscan.io',
     uniswap: {
       poolManager: '0xE03A1074c86CFeDd5C142C4F04F1a1536e203543',
@@ -46,26 +49,37 @@ export const NETWORKS: Record<number, NetworkMeta> = {
   },
 };
 
-const STORAGE_KEY = (chainId: number) => `pq.rpc.${chainId}`;
-
-/** RPC list in use: user setting, then build-time env, then the defaults. */
-export function rpcUrls(chainId: number): string[] {
-  const meta = NETWORKS[chainId];
-  const fromUser = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY(chainId)) : null;
-  const fromEnv = (import.meta.env as Record<string, string | undefined>)[`VITE_RPC_URLS_${chainId}`];
-  const parse = (s?: string | null) => (s ?? '').split(/[\s,]+/).map((x) => x.trim()).filter((x) => /^https?:\/\//.test(x));
-  const user = parse(fromUser);
-  const env = parse(fromEnv);
-  return [...new Set([...user, ...env, ...(meta?.defaultRpcs ?? [])])];
+/** Only https URLs without credentials; anything else is ignored (an RPC URL is fetched by every visitor). */
+export function parseRpcList(s: string | undefined | null): string[] {
+  return (s ?? '')
+    .split(/[\s,]+/)
+    .map((x) => x.trim())
+    .filter((x) => {
+      try {
+        const u = new URL(x);
+        return u.protocol === 'https:' && !u.username && !u.password;
+      } catch {
+        return false;
+      }
+    });
 }
 
-export function customRpc(chainId: number): string {
-  return (typeof localStorage !== 'undefined' && localStorage.getItem(STORAGE_KEY(chainId))) || '';
+/**
+ * Read endpoints for a chain: VITE_RPC_URLS_<chainId> first (a dedicated provider, set at build time; anything in a
+ * static site is public, so use a key that is restricted to this domain), then the verified public list.
+ */
+export function rpcEndpoints(chainId: number, env: Record<string, string | undefined> = import.meta.env as Record<string, string | undefined>): RpcEndpoint[] {
+  const shipped = ((endpoints.chains as Record<string, RpcEndpoint[]>)[String(chainId)] ?? []).map((e) => ({ ...e }));
+  const extra = parseRpcList(env[`VITE_RPC_URLS_${chainId}`]).map((url) => ({
+    url,
+    operator: 'configured',
+    logRange: Number(env[`VITE_RPC_LOG_RANGE_${chainId}`] ?? 1000) || 0,
+  }));
+  const seen = new Set<string>();
+  return [...extra, ...shipped].filter((e) => (seen.has(e.url) ? false : (seen.add(e.url), true)));
 }
-export function setCustomRpc(chainId: number, value: string) {
-  if (value.trim()) localStorage.setItem(STORAGE_KEY(chainId), value.trim());
-  else localStorage.removeItem(STORAGE_KEY(chainId));
-}
+
+export const rpcUrls = (chainId: number) => rpcEndpoints(chainId).map((e) => e.url);
 
 export const txUrl = (n: NetworkMeta, hash: string) => `${n.explorer}/tx/${hash}`;
 export const addressUrl = (n: NetworkMeta, a: string) => `${n.explorer}/address/${a}`;

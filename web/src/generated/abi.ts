@@ -867,6 +867,25 @@ export const collectionAbi = [
  },
  {
   "type": "function",
+  "name": "owed",
+  "inputs": [
+   {
+    "name": "account",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "ownerOf",
   "inputs": [
    {
@@ -1223,6 +1242,19 @@ export const collectionAbi = [
  },
  {
   "type": "function",
+  "name": "totalOwed",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "totalSupply",
   "inputs": [],
   "outputs": [
@@ -1256,6 +1288,38 @@ export const collectionAbi = [
   ],
   "outputs": [],
   "stateMutability": "payable"
+ },
+ {
+  "type": "function",
+  "name": "withdrawOwed",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "amount",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "withdrawOwedTo",
+  "inputs": [
+   {
+    "name": "to",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "amount",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable"
  },
  {
   "type": "event",
@@ -1490,6 +1554,31 @@ export const collectionAbi = [
  },
  {
   "type": "event",
+  "name": "OwedWithdrawn",
+  "inputs": [
+   {
+    "name": "account",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "to",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "amount",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
   "name": "RentClaimed",
   "inputs": [
    {
@@ -1498,6 +1587,25 @@ export const collectionAbi = [
     "indexed": true,
     "internalType": "uint256"
    },
+   {
+    "name": "to",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "amount",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "RentDeferred",
+  "inputs": [
    {
     "name": "to",
     "type": "address",
@@ -2600,6 +2708,25 @@ export const testnetCollectionAbi = [
  },
  {
   "type": "function",
+  "name": "owed",
+  "inputs": [
+   {
+    "name": "account",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "ownerOf",
   "inputs": [
    {
@@ -2969,6 +3096,19 @@ export const testnetCollectionAbi = [
  },
  {
   "type": "function",
+  "name": "totalOwed",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "totalSupply",
   "inputs": [],
   "outputs": [
@@ -3002,6 +3142,38 @@ export const testnetCollectionAbi = [
   ],
   "outputs": [],
   "stateMutability": "payable"
+ },
+ {
+  "type": "function",
+  "name": "withdrawOwed",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "amount",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "withdrawOwedTo",
+  "inputs": [
+   {
+    "name": "to",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "amount",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable"
  },
  {
   "type": "event",
@@ -3236,6 +3408,31 @@ export const testnetCollectionAbi = [
  },
  {
   "type": "event",
+  "name": "OwedWithdrawn",
+  "inputs": [
+   {
+    "name": "account",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "to",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "amount",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
   "name": "RentClaimed",
   "inputs": [
    {
@@ -3244,6 +3441,25 @@ export const testnetCollectionAbi = [
     "indexed": true,
     "internalType": "uint256"
    },
+   {
+    "name": "to",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "amount",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "RentDeferred",
+  "inputs": [
    {
     "name": "to",
     "type": "address",
@@ -3620,19 +3836,6 @@ export const hookAbi = [
  {
   "type": "function",
   "name": "LAUNCH_PRICE",
-  "inputs": [],
-  "outputs": [
-   {
-    "name": "",
-    "type": "uint256",
-    "internalType": "uint256"
-   }
-  ],
-  "stateMutability": "view"
- },
- {
-  "type": "function",
-  "name": "OPEN_GAS_FLOOR",
   "inputs": [],
   "outputs": [
    {
@@ -5182,19 +5385,6 @@ export const testnetHookAbi = [
  {
   "type": "function",
   "name": "LAUNCH_PRICE",
-  "inputs": [],
-  "outputs": [
-   {
-    "name": "",
-    "type": "uint256",
-    "internalType": "uint256"
-   }
-  ],
-  "stateMutability": "view"
- },
- {
-  "type": "function",
-  "name": "OPEN_GAS_FLOOR",
   "inputs": [],
   "outputs": [
    {

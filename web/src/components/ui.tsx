@@ -1,8 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { useDeployment } from '../state/deployment';
+import { useSite } from '../state/site';
 import { addressUrl, txUrl } from '../config/networks';
 import { shortAddr } from '../lib/format';
-import type { TxState } from '../state/tx';
+import type { TxState, TxPreview } from '../state/tx';
 
 // ---------------------------------------------------------------- brand mark
 // The mark: the 10 points of y² = x³ − 3x + 6 over F₇ (brand/README.txt), 6 cells wide, 7 high, lock point in Lock.
@@ -55,13 +55,13 @@ export function Stat({ label, value, sub, accent, loading }: { label: string; va
     <div className="stat">
       <span className="label">{label}</span>
       <span className={`figure${accent ? ' accent' : ''}`}>{loading ? <Skeleton w="5ch" /> : value}</span>
-      {sub ? <span className="sub">{loading ? <Skeleton w="12ch" /> : sub}</span> : null}
+      {sub || loading ? <span className="sub">{loading ? <Skeleton w="12ch" /> : sub}</span> : null}
     </div>
   );
 }
 
 export function AddressLink({ address, full = false }: { address: string; full?: boolean }) {
-  const d = useDeployment();
+  const d = useSite();
   return (
     <a href={addressUrl(d.network, address)} target="_blank" rel="noreferrer" className="mono break" title={address}>
       {full ? address : shortAddr(address)}
@@ -70,7 +70,7 @@ export function AddressLink({ address, full = false }: { address: string; full?:
 }
 
 export function TxLink({ hash }: { hash: string }) {
-  const d = useDeployment();
+  const d = useSite();
   return (
     <a href={txUrl(d.network, hash)} target="_blank" rel="noreferrer" className="mono">
       {shortAddr(hash)}
@@ -126,7 +126,12 @@ export function TxStatus({ state, success }: { state: TxState; success?: ReactNo
     case 'checking':
       return live('Checking against the chain (eth_call simulation and gas estimate)…');
     case 'wallet':
-      return live(<>Confirm in your wallet.{state.note ? <> {state.note}</> : null}</>);
+      return (
+        <div className="stack" style={{ gap: 8 }}>
+          {live(<>Confirm in your wallet. Check that it shows the same transaction as below.{state.note ? <> {state.note}</> : null}</>)}
+          {state.preview ? <TxPreviewBox p={state.preview} /> : null}
+        </div>
+      );
     case 'pending':
       return live(<>Sent: {state.hash ? <TxLink hash={state.hash} /> : null}. Waiting for the block…</>);
     case 'success':
@@ -138,6 +143,20 @@ export function TxStatus({ state, success }: { state: TxState; success?: ReactNo
         </p>
       );
   }
+}
+
+/** What the wallet is about to sign, shown on the page (no blind signing). */
+export function TxPreviewBox({ p }: { p: TxPreview }) {
+  return (
+    <dl className="kv small tx-preview" aria-label="Transaction to sign">
+      <dt>To</dt><dd className="mono break">{p.to} <span className="muted">({p.contract})</span></dd>
+      <dt>Network</dt><dd>{p.network} (chain id {p.chainId})</dd>
+      <dt>Call</dt><dd className="mono break">{p.call}</dd>
+      <dt>Value</dt><dd>{p.value}</dd>
+      <dt>Gas limit</dt><dd>{p.gas}</dd>
+      <dt>Data</dt><dd className="mono break">{p.data.length > 140 ? <details><summary>{p.data.slice(0, 74)}… ({(p.data.length - 2) / 2} bytes)</summary>{p.data}</details> : p.data}</dd>
+    </dl>
+  );
 }
 
 // ---------------------------------------------------------------- dialog (native <dialog>: focus trap and Esc for free)

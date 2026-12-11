@@ -51,7 +51,7 @@ export function explainError(e: unknown): string {
   if (e instanceof BaseError) {
     const msg = e.shortMessage || e.message;
     if (/insufficient funds/i.test(msg)) return 'Not enough ETH in this account for the value plus gas.';
-    if (/HTTP request failed|fetch failed|Failed to fetch|timed out|took too long/i.test(msg)) return 'The RPC endpoint did not answer. Check your connection or set another RPC in the footer.';
+    if (/HTTP request failed|every RPC endpoint|fetch failed|Failed to fetch|timed out|took too long/i.test(msg)) return 'No RPC endpoint answered. The site keeps retrying them in turn; check your connection.';
     if (/chain mismatch|does not match the target chain/i.test(msg)) return 'Your wallet is on another network.';
     return msg;
   }

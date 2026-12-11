@@ -8,37 +8,56 @@ chain over public RPC, and every transaction is signed in the visitor's own wall
 ```sh
 npm install
 npm run dev        # sync, then Vite dev server
-npm test           # unit tests (maths, formatting, metadata)
+npm test           # unit tests (maths, metadata, RPC failover pool, transaction guard, routes, source rules)
 npm run build      # sync, typecheck, production build into dist/
-npm run preview    # serve dist/
+npm run check:rpc  # test every RPC endpoint in src/config/rpc-endpoints.json (add --candidates for the survey list)
+node scripts/serve-dist.mjs 4173   # serve dist/ with the vercel.json headers (CSP etc.) and brotli
+node scripts/e2e.mjs http://127.0.0.1:4173/ wallet,failover,interact,mine   # browser checks (see the file)
+node scripts/measure.mjs http://127.0.0.1:4173/ 60                          # RPC requests per page
 ```
+
+Security, performance and RPC notes, with measurements: `HARDENING.txt`.
 
 `npm run sync` (run by dev and build) copies from the repository into `src/generated/` and `public/`:
 deployment manifests from `contracts/integration/deployments/` (31337 only with `SYNC_LOCAL=1`), the ABIs,
-the IBM Plex Mono fonts and licence, the brand marks, the Terminal art generator from `art/terminal/`
+WOFF2 subsets of the IBM Plex Mono fonts (with `subset-font`) and the licence, the brand marks, the Terminal art generator from `art/terminal/`
 and three small benchmark curves from the miner's test data.
 
 ## Configuration
 
 - `VITE_DEFAULT_CHAIN_ID` (default `11155111`, Sepolia). A chain appears only if a manifest exists for it.
-- `VITE_RPC_URLS_<chainId>`: comma-separated RPC list, tried in order. Visitors can also set their own RPC in the
-  footer ("RPC settings"); it is stored in localStorage.
-- Defaults for Sepolia: publicnode, Tenderly gateway, 1rpc (all send CORS headers).
+- RPC: `src/config/rpc-endpoints.json` lists the public endpoints per chain (keyless, CORS-enabled, tested with
+  `npm run check:rpc`; `logRange` is the largest eth_getLogs range each accepts, 0 = never send logs). Reads go
+  through a failover pool (`src/web3/rpcPool.ts`): fastest healthy endpoint first, hedged after a short wait,
+  retried elsewhere on timeout, 429, 5xx, bad JSON, wrong chain or a stale block height, with backoff.
+- `VITE_RPC_URLS_<chainId>`: a dedicated provider, put in front of the public list (comma-separated, https only).
+  `VITE_RPC_LOG_RANGE_<chainId>` sets its eth_getLogs range (default 1000). Anything in a `VITE_` variable is
+  public in the built site, so only use a key that is restricted to this site's origin. The build fails unless the
+  provider's origin is also in `connect-src` of the CSP in `vercel.json`; add it there.
+- `VITE_WALLETCONNECT_PROJECT_ID`: not used yet. WalletConnect needs a project ID from Reown (an account), the
+  optional package `@walletconnect/ethereum-provider`, the `walletConnect()` connector in `src/web3/config.ts`
+  and CSP additions (`connect-src wss://relay.walletconnect.org https://rpc.walletconnect.org
+  https://pulse.walletconnect.org`, `frame-src https://verify.walletconnect.org`, and its explorer images). Without
+  it, the site supports every browser-extension wallet (EIP-6963) and in-app wallet browsers.
 
 ## Miner integration
 
 The site depends on `pq-miner` as `file:../miner` and uses it unchanged. Vite settings that make it work:
 `optimizeDeps.exclude: ['pq-miner']` (keeps `new URL('./worker.js', import.meta.url)` and the WASM URL intact),
 `worker.format: 'es'`, and `server.fs.allow` including `../miner`. One `MinerClient` per tab
-(`src/state/miner.tsx`) with `IndexedDbStorage('pquantum-miner')`, so jobs and solutions survive reloads.
+(`src/state/miner.tsx`, a module store loaded only by the Mine page or when a job is running) with `IndexedDbStorage('pquantum-miner')`, so jobs and solutions survive reloads.
 The speed benchmark runs the real `Miner` on throwaway test curves with an unreachable distinguished-point rate.
 
-In `npm run dev` only, the Mine page has a "Mine for address" field to mine without a wallet.
+In `npm run dev` only, the Mine page has a "Mine for address" field to mine without a wallet. It is compiled out of
+production builds (`import.meta.env.DEV` is the constant `false` there).
 
 ## Transactions
 
-All writes go through `src/state/tx.ts`: switch chain, read-only preflight, `simulateContract`, the node's gas
-estimate plus headroom (mints: +50 %, plus 600,000 when the mint may open the pool), then the wallet.
+All writes go through `src/state/tx.ts`: the transaction guard (`src/lib/txGuard.ts`: manifest contracts and
+chain only, an allowlist of functions, exact mint price, no ETH on anything else, gas cap), switch chain, read-only
+preflight, `simulateContract`, the node's gas estimate plus headroom (mints +50 %, others +25 %), a preview of
+target, value, gas and calldata on the page, a last check of the wallet's chain and account, then
+`eth_sendTransaction` in the wallet. The site never asks for signatures (`personal_sign`, typed data) or approvals.
 
 ## Screenshots
 

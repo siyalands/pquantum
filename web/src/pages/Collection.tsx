@@ -1,19 +1,31 @@
-import { useMemo, useState } from 'react';
-import { useConnection } from 'wagmi';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useConnection, useReadContract } from 'wagmi';
+import type { Abi } from 'viem';
 import { Link } from '../router';
+import { Web3 } from '../web3/Web3';
 import { useProtocol } from '../state/protocol';
 import { useDeployment } from '../state/deployment';
-import { useOwnedIds, useTokenMoney, useTokens, type TokenInfo } from '../state/tokens';
+import { recordQuery, useRecord, useTokenMoney, useTokenUri, warmRecords, recordQueryKey, type TokenMoney, type TokenRecord } from '../state/tokens';
+import { useOwnedIds, ownedKey } from '../state/owned';
 import { useTx } from '../state/tx';
-import { OnChainImage } from '../components/TokenArt';
+import { ArtImage, NoImage, useLocalImage } from '../components/TokenArt';
 import { Empty, Notice, TxStatus } from '../components/ui';
 import { ConnectButton } from '../components/wallet';
 import { explainError } from '../lib/errors';
+import { parseTokenUri } from '../lib/metadata';
+import { findCreditApi } from '../lib/creditApi';
 import { formatBits, formatEth, formatInt, formatPQ } from '../lib/format';
 
-const PAGE = 24;
-
 export function Collection({ tab }: { tab: 'all' | 'mine' }) {
+  return (
+    <Web3>
+      <CollectionPage tab={tab} />
+    </Web3>
+  );
+}
+
+function CollectionPage({ tab }: { tab: 'all' | 'mine' }) {
   const p = useProtocol();
   return (
     <div className="wrap">
@@ -21,8 +33,8 @@ export function Collection({ tab }: { tab: 'all' | 'mine' }) {
         <span className="label">Collection</span>
         <h1 style={{ fontSize: 'var(--t-h2)', marginTop: 8 }}>Every lock broken so far</h1>
         <p>
-          {p.data ? <>{formatInt(p.data.totalMinted)} minted, {formatInt(p.data.totalBurned)} burned. </> : null}
-          Images come from the contract's tokenURI. A new NFT stays sealed until the block after its mint exists; then anyone can reveal it.
+          {p.data ? <>{formatInt(p.data.totalMinted)} minted, {formatInt(p.data.totalBurned)} burned. </> : <span className="skeleton" style={{ minWidth: '22ch' }} />}
+          Images are the contract's tokenURI. A new NFT stays sealed until the block after its mint exists; then anyone can reveal it.
         </p>
       </div>
       <div className="seg" role="tablist" aria-label="Which NFTs" style={{ marginBottom: 24 }}>
@@ -34,93 +46,187 @@ export function Collection({ tab }: { tab: 'all' | 'mine' }) {
   );
 }
 
+// ---------------------------------------------------------------- virtualised gallery
+const GAP = 16;
+const MIN_CARD = 200;
+const MIN_CARD_MOBILE = 150;
+const META_H = 44; // .card .meta height (global.css)
+
+/** Layout of a grid that renders only the rows near the viewport; card size is fixed, so nothing reflows. */
+function useGridLayout(count: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [range, setRange] = useState<[number, number]>([0, 2]);
+  const top = useRef(0);
+  const min = typeof window !== 'undefined' && window.innerWidth < 560 ? MIN_CARD_MOBILE : MIN_CARD;
+  const cols = width ? Math.max(1, Math.floor((width + GAP) / (min + GAP))) : 4;
+  const cardW = width ? (width - GAP * (cols - 1)) / cols : min;
+  const rowH = Math.round(cardW) + META_H + 2 + GAP;
+  const rows = Math.ceil(count / cols);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      setWidth(el.clientWidth);
+      top.current = el.getBoundingClientRect().top + window.scrollY;
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const y = window.scrollY - top.current;
+      const overscan = window.innerHeight * 0.75;
+      const first = Math.max(0, Math.floor((y - overscan) / rowH));
+      const last = Math.min(rows - 1, Math.ceil((y + window.innerHeight + overscan) / rowH));
+      setRange((r) => (r[0] === first && r[1] === last ? r : [first, last]));
+    };
+    const on = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    update();
+    addEventListener('scroll', on, { passive: true });
+    addEventListener('resize', on);
+    return () => {
+      removeEventListener('scroll', on);
+      removeEventListener('resize', on);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [rowH, rows]);
+
+  return { ref, cols, cardW, rowH, rows, range };
+}
+
+function Gallery({ count, idAt, label }: { count: number; idAt: (i: number) => bigint; label: string }) {
+  const d = useDeployment();
+  const qc = useQueryClient();
+  const g = useGridLayout(count);
+  const items: { i: number; id: bigint; x: number; y: number }[] = [];
+  for (let r = g.range[0]; r <= g.range[1]; r++)
+    for (let c = 0; c < g.cols; c++) {
+      const i = r * g.cols + c;
+      if (i >= count) break;
+      items.push({ i, id: idAt(i), x: c * (g.cardW + GAP), y: r * g.rowH });
+    }
+  const key = items.map((x) => x.id).join(',');
+  useEffect(() => {
+    // cached revealed records from IndexedDB first (instant), then the network for what stays on screen
+    const t = setTimeout(() => void warmRecords(qc, d, items.map((x) => x.id)), 50);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return (
+    <div ref={g.ref} className="vgrid" role="list" aria-label={label} style={{ height: Math.max(0, g.rows * g.rowH - GAP) }}>
+      {items.map((x) => (
+        <div key={x.id.toString()} role="listitem" className="vcell" style={{ width: g.cardW, transform: `translate(${x.x}px, ${x.y}px)` }}>
+          <Card id={x.id} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Fetching starts only after a card has stayed mounted a moment (fast scrolling past does not request anything). */
+function useDwell(ms: number) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setOn(true), ms);
+    return () => clearTimeout(t);
+  }, [ms]);
+  return on;
+}
+
+const Card = memo(function Card({ id }: { id: bigint }) {
+  const qc = useQueryClient();
+  const d = useDeployment();
+  const cached = qc.getQueryData<TokenRecord>(recordQueryKey(d, id));
+  const dwell = useDwell(cached ? 400 : 150);
+  const rec = useRecord(id, { enabled: dwell || !!cached });
+  const t = rec.data;
+  const uriDwell = useDwell(900);
+  const uri = useTokenUri(id, uriDwell && !!t && !t.burned);
+  const local = useLocalImage(t && !t.burned ? t : undefined);
+  const chainImage = useMemo(() => (uri.data ? parseTokenUri(uri.data)?.image : undefined), [uri.data]);
+  const src = chainImage ?? local;
+  const status = !t ? '' : t.burned ? 'burned' : t.revealed ? formatBits(t.level) : `${formatBits(t.level)} · sealed`;
+  return (
+    <Link to={`/nft/${id}`} className="card plain" aria-label={`NFT ${id}${t ? `, ${status}` : ''}`}>
+      <div className="art">{t?.burned ? <NoImage t={t} /> : src ? <ArtImage src={src} alt="" /> : <span className="skeleton" style={{ width: '40%', height: 12 }} />}</div>
+      <div className="meta">
+        <span>#{formatInt(id)}</span>
+        <span className="muted">{t ? status : <span className="skeleton" />}</span>
+      </div>
+    </Link>
+  );
+});
+
 function AllTokens() {
   const p = useProtocol();
-  const [page, setPage] = useState(0);
   const total = p.data?.totalMinted;
-  const ids = useMemo(() => {
-    if (total === undefined) return [];
-    const out: bigint[] = [];
-    const start = total - BigInt(page * PAGE);
-    for (let id = start; id > 0n && id > start - BigInt(PAGE); id--) out.push(id);
-    return out;
-  }, [total, page]);
-  const { tokens, error, isLoading, refetch } = useTokens(ids);
-  const pages = total ? Math.ceil(Number(total) / PAGE) : 0;
-
-  if (p.error && !p.data) return <Notice kind="error" title="Cannot read the collection.">{explainError(p.error)}</Notice>;
+  if (p.error && !p.data) return <Notice kind="error" title="Cannot read the collection." action={<button className="btn small" onClick={() => p.refetch()}>Retry</button>}>{explainError(p.error)}</Notice>;
   if (total === 0n) return <Empty title="Nothing minted yet" action={<Link to="/mine" className="btn plain">Mine the first lock</Link>}>The first NFT appears here after its mint.</Empty>;
+  if (total === undefined) return <GallerySkeleton />;
   return (
     <section aria-label="All NFTs, newest first">
-      {error && !tokens ? (
-        <Notice kind="error" title="Cannot load these NFTs." action={<button className="btn small" onClick={() => refetch()}>Retry</button>}>{explainError(error)}</Notice>
-      ) : (
-        <Grid tokens={tokens} loading={isLoading || total === undefined} count={ids.length || 8} />
-      )}
-      {pages > 1 ? (
-        <nav className="row" aria-label="Pages" style={{ marginTop: 24 }}>
-          <button className="btn ghost small" disabled={page === 0} onClick={() => setPage((x) => x - 1)}>Newer</button>
-          <span className="small muted">Page {page + 1} of {pages}</span>
-          <button className="btn ghost small" disabled={page + 1 >= pages} onClick={() => setPage((x) => x + 1)}>Older</button>
-        </nav>
-      ) : null}
+      <Gallery count={Number(total)} idAt={(i) => total - BigInt(i)} label="All NFTs, newest first" />
     </section>
   );
 }
 
-function Grid({ tokens, loading, count }: { tokens?: TokenInfo[]; loading: boolean; count: number }) {
-  if (loading || !tokens) {
-    return (
-      <div className="gallery" aria-busy="true">
-        {Array.from({ length: Math.min(count, 12) }, (_, i) => (
-          <div key={i} className="card"><div className="art"><span className="skeleton" style={{ width: '40%', height: 12 }} /></div><div className="meta"><span className="skeleton" /></div></div>
-        ))}
-      </div>
-    );
-  }
+function GallerySkeleton({ n = 8 }: { n?: number }) {
   return (
-    <ul className="gallery" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-      {tokens.map((t) => (
-        <li key={t.id.toString()}>
-          <Link to={`/nft/${t.id}`} className="card plain" aria-label={`NFT ${t.id}, ${formatBits(t.level)}${t.burned ? ', burned' : t.revealed ? '' : ', sealed'}`}>
-            <div className="art"><OnChainImage t={t} size="card" /></div>
-            <div className="meta">
-              <span>#{formatInt(t.id)}</span>
-              <span className="muted">{t.burned ? 'burned' : t.revealed ? formatBits(t.level) : `${formatBits(t.level)} · sealed`}</span>
-            </div>
-          </Link>
-        </li>
+    <div className="gallery" aria-busy="true">
+      {Array.from({ length: n }, (_, i) => (
+        <div key={i} className="card"><div className="art"><span className="skeleton" style={{ width: '40%', height: 12 }} /></div><div className="meta"><span className="skeleton" /></div></div>
       ))}
-    </ul>
+    </div>
   );
 }
+
+// ---------------------------------------------------------------- my NFTs
+const PAGE = 24;
 
 function MyTokens() {
   const { address } = useConnection();
   const d = useDeployment();
-  const p = useProtocol();
-  const owned = useOwnedIds(address, p.data?.totalMinted);
-  const ids = useMemo(() => [...(owned.data ?? [])].reverse(), [owned.data]);
-  const { tokens, isLoading } = useTokens(ids);
+  const qc = useQueryClient();
+  const owned = useOwnedIds(address);
+  const all = useMemo(() => [...(owned.data ?? [])].reverse(), [owned.data]);
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(all.length / PAGE));
+  const ids = useMemo(() => all.slice(page * PAGE, page * PAGE + PAGE), [all, page]);
   const money = useTokenMoney(ids);
   const claimTx = useTx();
   const revealTx = useTx();
+  const recs = useQueries({ queries: ids.map((id) => recordQuery(d, id)) }).map((q) => q.data);
 
-  if (!address) return <Empty title="Connect a wallet to see your NFTs" action={<ConnectButton />}>Your NFTs are found by reading the owner of every minted id. Nothing is sent.</Empty>;
-  if (owned.isLoading || (ids.length && isLoading)) return <Grid loading count={8} />;
-  if (owned.error) return <Notice kind="error" title="Cannot read ownership." action={<button className="btn small" onClick={() => owned.refetch()}>Retry</button>}>{explainError(owned.error)}</Notice>;
-  if (!ids.length) return <Empty title="No NFTs in this wallet" action={<Link to="/mine" className="btn plain">Mine one</Link>}>This address owns no PQuantum NFT on {d.network.name}.</Empty>;
+  if (!address) return <Empty title="Connect a wallet to see your NFTs" action={<ConnectButton />}>Your NFTs are found from the collection's Transfer events and checked with ownerOf. Nothing is sent.</Empty>;
+  if (owned.isLoading) return <GallerySkeleton n={4} />;
+  if (owned.error && !owned.data) return <Notice kind="error" title="Cannot read ownership." action={<button className="btn small" onClick={() => owned.refetch()}>Retry</button>}>{explainError(owned.error)}</Notice>;
+  if (!all.length) return (
+    <div className="stack-lg">
+      <CreditLine />
+      <Empty title="No NFTs in this wallet" action={<Link to="/mine" className="btn plain">Mine one</Link>}>This address owns no PQuantum NFT on {d.network.name}.</Empty>
+    </div>
+  );
 
   const claimIds = ids.filter((id) => (money.map.get(id.toString())?.claimable ?? 0n) > 0n);
   const totalClaim = claimIds.reduce((s, id) => s + (money.map.get(id.toString())?.claimable ?? 0n), 0n);
-  const revealIds = (tokens ?? []).filter((t) => t.revealStatus === 1).map((t) => t.id);
+  const revealIds = recs.filter((t): t is TokenRecord => !!t && t.revealStatus === 1).map((t) => t.id);
 
   return (
     <section aria-label="My NFTs" className="stack-lg">
+      <CreditLine />
       <div className="panel">
         <div className="panel-head">
-          <span className="label">{formatInt(ids.length)} NFT{ids.length === 1 ? '' : 's'}</span>
-          <span className="small muted">Rent claimable now: {formatEth(totalClaim)}</span>
+          <span className="label">{formatInt(all.length)} NFT{all.length === 1 ? '' : 's'}{owned.isFetching ? ' · updating' : ''}</span>
+          <span className="small muted">Rent claimable on this page: {formatEth(totalClaim)}</span>
         </div>
         <div className="toolbar">
           <button
@@ -129,27 +235,37 @@ function MyTokens() {
             onClick={async () => {
               const r = await claimTx.run(
                 claimIds.length === 1
-                  ? { chainId: d.chainId, address: d.collection.address, abi: d.collection.abi, functionName: 'claim', args: [claimIds[0]] }
-                  : { chainId: d.chainId, address: d.collection.address, abi: d.collection.abi, functionName: 'claimMany', args: [claimIds] },
+                  ? { chainId: d.chainId, address: d.collection.address, abi: d.collection.abi as Abi, functionName: 'claim', args: [claimIds[0]] }
+                  : { chainId: d.chainId, address: d.collection.address, abi: d.collection.abi as Abi, functionName: 'claimMany', args: [claimIds] },
               );
-              if (r.ok) money.refetch();
+              if (r.ok) {
+                // optimistic: the claimed rent is now zero; the next read confirms
+                qc.setQueryData<Map<string, TokenMoney>>(money.key, (m) => {
+                  if (!m) return m;
+                  const n = new Map(m);
+                  for (const id of claimIds) { const v = n.get(id.toString()); if (v) n.set(id.toString(), { ...v, claimable: 0n }); }
+                  return n;
+                });
+                void money.refetch();
+              }
             }}
           >
-            {claimIds.length > 1 ? `Claim rent of ${claimIds.length} NFTs` : 'Claim rent'}
+            {claimTx.busy ? 'Claiming…' : claimIds.length > 1 ? `Claim rent of ${claimIds.length} NFTs` : 'Claim rent'}
           </button>
           <button
             className="btn ghost"
             disabled={revealIds.length === 0 || revealTx.busy}
             onClick={async () => {
-              await revealTx.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi, functionName: 'revealMany', args: [revealIds] });
+              const r = await revealTx.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi as Abi, functionName: 'revealMany', args: [revealIds] });
+              if (r.ok) for (const id of revealIds) void qc.invalidateQueries({ queryKey: recordQueryKey(d, id) });
             }}
           >
-            Reveal {revealIds.length || ''} sealed
+            {revealTx.busy ? 'Revealing…' : `Reveal ${revealIds.length || ''} sealed`}
           </button>
         </div>
         <TxStatus state={claimTx.state} success="Rent sent to the owner." />
         <TxStatus state={revealTx.state} success="Revealed." />
-        {claimIds.length === 0 ? <p className="small muted" style={{ marginTop: 12 }}>Rent starts once the epoch after an NFT's epoch begins; nothing is claimable yet.</p> : null}
+        {claimIds.length === 0 ? <p className="small muted" style={{ marginTop: 12 }}>Rent starts once the epoch after an NFT's epoch begins; nothing is claimable on this page yet.</p> : null}
       </div>
       <div className="table-wrap">
         <table className="table stackable">
@@ -157,22 +273,72 @@ function MyTokens() {
             <tr><th scope="col">NFT</th><th scope="col">Level</th><th scope="col">Epoch</th><th scope="col">Rent</th><th scope="col">Burn gives</th><th scope="col"><span className="sr-only">Open</span></th></tr>
           </thead>
           <tbody>
-            {(tokens ?? []).map((t) => {
-              const mo = money.map.get(t.id.toString());
-              return (
-                <tr key={t.id.toString()}>
-                  <td data-label="NFT">#{formatInt(t.id)} {t.revealed ? null : <span className="muted">· sealed</span>}</td>
-                  <td data-label="Level">{formatBits(t.level)}</td>
-                  <td data-label="Epoch">{t.epoch}</td>
-                  <td data-label="Rent">{mo ? formatEth(mo.claimable) : '…'}</td>
-                  <td data-label="Burn gives">{mo ? formatPQ(mo.burnReward) : '…'}</td>
-                  <td className="actions"><Link to={`/nft/${t.id}`} className="btn ghost small plain">Open</Link></td>
-                </tr>
-              );
-            })}
+            {ids.map((id) => <OwnedRow key={id.toString()} id={id} mo={money.map.get(id.toString())} />)}
           </tbody>
         </table>
       </div>
+      {pages > 1 ? (
+        <nav className="row" aria-label="Pages">
+          <button className="btn ghost small" disabled={page === 0} onClick={() => setPage((x) => x - 1)}>Newer</button>
+          <span className="small muted">Page {page + 1} of {pages}</span>
+          <button className="btn ghost small" disabled={page + 1 >= pages} onClick={() => setPage((x) => x + 1)}>Older</button>
+        </nav>
+      ) : null}
+      <p className="small muted">Found from the collection's Transfer events (cached in this browser) and checked with ownerOf; cross-checked against balanceOf.</p>
     </section>
+  );
+}
+
+function OwnedRow({ id, mo }: { id: bigint; mo?: TokenMoney }) {
+  const r = useRecord(id);
+  const t = r.data;
+  return (
+    <tr>
+      <td data-label="NFT">#{formatInt(id)} {t && !t.revealed ? <span className="muted">· sealed</span> : null}</td>
+      <td data-label="Level">{t ? formatBits(t.level) : '…'}</td>
+      <td data-label="Epoch">{t ? t.epoch : '…'}</td>
+      <td data-label="Rent">{mo ? formatEth(mo.claimable) : '…'}</td>
+      <td data-label="Burn gives">{mo ? formatPQ(mo.burnReward) : '…'}</td>
+      <td className="actions"><Link to={`/nft/${id}`} className="btn ghost small plain">Open</Link></td>
+    </tr>
+  );
+}
+
+/** "Withdraw credited ETH": shown when the collection has a pull-payment ledger (ABI-detected) and a balance. */
+function CreditLine() {
+  const d = useDeployment();
+  const { address } = useConnection();
+  const api = useMemo(() => findCreditApi(d.collection.abi), [d]);
+  const credit = useReadContract({
+    address: d.collection.address,
+    abi: d.collection.abi as Abi,
+    functionName: api?.view ?? 'balanceOf',
+    args: address ? [address] : undefined,
+    chainId: d.chainId,
+    query: { enabled: !!api && !!address, refetchInterval: 60_000 },
+  });
+  const tx = useTx();
+  const qc = useQueryClient();
+  const amount = (credit.data as bigint | undefined) ?? 0n;
+  if (!api || !address || amount === 0n) return null;
+  return (
+    <div className="panel">
+      <div className="panel-head"><span className="label">Credited ETH</span><span className="small muted">rent that could not be paid out directly</span></div>
+      <div className="row">
+        <span>{formatEth(amount)}</span>
+        <button
+          className="btn"
+          disabled={tx.busy}
+          onClick={async () => {
+            const r = await tx.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi as Abi, functionName: api.withdraw });
+            if (r.ok) void credit.refetch();
+            void qc.invalidateQueries({ queryKey: ownedKey(d, address) });
+          }}
+        >
+          {tx.busy ? 'Withdrawing…' : 'Withdraw credited ETH'}
+        </button>
+      </div>
+      <TxStatus state={tx.state} success="Withdrawn." />
+    </div>
   );
 }

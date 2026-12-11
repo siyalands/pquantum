@@ -19,7 +19,6 @@ export const HOOK_STEP = 6_000_000_000_000n;
 export const BURN_BASE = 1000n * 10n ** 18n;
 export const BURN_DELAY = 600; // s
 export const Q96 = 1n << 96n;
-export const OPEN_GATE_EXTRA_GAS = 600_000n; // SPEC 18.4 / 20.1: estimate + 600,000 near the gate
 export const TX_GAS_CAP = 16_777_216n; // EIP-7825 per-transaction gas limit
 
 // ------------------------------------------------------------------ SPEC 10: epochs and price
@@ -171,15 +170,13 @@ export const launchTokens = (reserve: bigint, launchPrice: bigint) => (launchPri
 export const MINT_HEADROOM_PCT = 50n;
 
 /**
- * Gas limit for a mint. Always the node's estimate plus headroom (never a fixed number); near the gate
- * (totalMinted ≥ TRADING_OPENS_AT − 1 and the pool not open) add 600,000 so that this mint can open the pool.
+ * Gas limit for a mint: the node's estimate plus headroom (never a fixed number), capped at the per-transaction
+ * limit. The pool no longer opens inside a mint (it opens only through the permissionless openPool()), so mints near
+ * the gate need no extra gas.
  */
-export function mintGasLimit(estimate: bigint, totalMinted: bigint, launched: boolean, tradingOpensAt: bigint, headroomPct = MINT_HEADROOM_PCT): { gas: bigint; gate: boolean } {
-  const gate = !launched && totalMinted >= tradingOpensAt - 1n;
-  let gas = (estimate * (100n + headroomPct)) / 100n;
-  if (gate) gas += OPEN_GATE_EXTRA_GAS;
-  if (gas > TX_GAS_CAP) gas = TX_GAS_CAP;
-  return { gas, gate };
+export function mintGasLimit(estimate: bigint, headroomPct = MINT_HEADROOM_PCT): bigint {
+  const gas = (estimate * (100n + headroomPct)) / 100n;
+  return gas > TX_GAS_CAP ? TX_GAS_CAP : gas;
 }
 
 /** Generic headroom for every other transaction. */

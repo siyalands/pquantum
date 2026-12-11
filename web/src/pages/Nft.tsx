@@ -1,12 +1,17 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useConnection } from 'wagmi';
+import { useQueryClient } from '@tanstack/react-query';
+import type { Abi } from 'viem';
+import { Web3 } from '../web3/Web3';
 import { Link } from '../router';
 import { useDeployment } from '../state/deployment';
 import { useProtocol } from '../state/protocol';
 import { useNow } from '../state/clock';
-import { useTokenMoney, useTokens } from '../state/tokens';
+import { recordQueryKey, useRecord, useTokenMoney, useTokenUri, type TokenMoney } from '../state/tokens';
 import { useTx } from '../state/tx';
-import { OnChainImage, TerminalPreview, terminalTraits } from '../components/TokenArt';
+import { ArtImage, NoImage, localTokenUri, useLocalImage, terminalTraits } from '../components/TokenArt';
+import { parseTokenUri } from '../lib/metadata';
+import { parseTokenId } from '../lib/route';
 import { AddressLink, Dialog, Empty, Notice, TxStatus } from '../components/ui';
 import { ConnectButton } from '../components/wallet';
 import { blockUrl } from '../config/networks';
@@ -15,26 +20,43 @@ import { explainError } from '../lib/errors';
 import { BURN_DELAY, createdBefore } from '../lib/math';
 
 export function Nft({ idParam }: { idParam: string }) {
-  const valid = /^\d{1,30}$/.test(idParam) && BigInt(idParam) > 0n;
-  const id = valid ? BigInt(idParam) : 0n;
+  return (
+    <Web3>
+      <NftPage idParam={idParam} />
+    </Web3>
+  );
+}
+
+function NftPage({ idParam }: { idParam: string }) {
+  const parsed = parseTokenId(idParam);
+  const valid = parsed !== null;
+  const id = parsed ?? 0n;
   const p = useProtocol();
   const d = useDeployment();
+  const qc = useQueryClient();
   const { address } = useConnection();
   const now = useNow();
-  const { tokens, isLoading, error, refetch } = useTokens(valid ? [id] : []);
+  const rec = useRecord(valid ? id : null, { live: true });
+  const uri = useTokenUri(valid ? id : null, !!rec.data && !rec.data.burned);
   const money = useTokenMoney(valid ? [id] : []);
+  const isLoading = rec.isLoading;
+  const error = rec.error;
+  const refetch = () => { void rec.refetch(); void uri.refetch(); };
+  const meta = useMemo(() => (uri.data ? parseTokenUri(uri.data) : null), [uri.data]);
+  const matches = useMemo(() => (uri.data && rec.data ? uri.data === localTokenUri(rec.data) : null), [uri.data, rec.data]);
   const claimTx = useTx();
   const revealTx = useTx();
   const burnTx = useTx();
   const [confirmBurn, setConfirmBurn] = useState(false);
   const [understood, setUnderstood] = useState(false);
   const [view, setView] = useState<'chain' | 'terminal'>('chain');
+  const local = useLocalImage(rec.data && !rec.data.burned ? rec.data : undefined);
 
   const back = <Link to="/collection" className="small">← Collection</Link>;
   if (!valid) return <div className="wrap section"><Empty title="Not an NFT id" action={back}>Token ids are whole numbers from 1.</Empty></div>;
   if (p.data && id > p.data.totalMinted) return <div className="wrap section"><Empty title={`NFT ${formatInt(id)} does not exist yet`} action={back}>{formatInt(p.data.totalMinted)} have been minted so far.</Empty></div>;
-  if (error && !tokens) return <div className="wrap section"><Notice kind="error" title="Cannot read this NFT." action={<button className="btn small" onClick={() => refetch()}>Retry</button>}>{explainError(error)}</Notice></div>;
-  const t = tokens?.[0];
+  if (error && !rec.data) return <div className="wrap section"><Notice kind="error" title="Cannot read this NFT." action={<button className="btn small" onClick={() => refetch()}>Retry</button>}>{explainError(error)}</Notice></div>;
+  const t = rec.data;
   const mo = money.map.get(id.toString());
   const isOwner = !!t?.owner && !!address && t.owner.toLowerCase() === address.toLowerCase();
   const traits = t ? terminalTraits(t) : null;
@@ -42,19 +64,23 @@ export function Nft({ idParam }: { idParam: string }) {
   const burnWait = mo && mo.readyAt > now ? mo.readyAt - now : 0;
 
   const reveal = async () => {
-    const r = await revealTx.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi, functionName: 'reveal', args: [id] });
-    if (r.ok) refetch();
+    const r = await revealTx.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi as Abi, functionName: 'reveal', args: [id] });
+    if (r.ok) { void qc.invalidateQueries({ queryKey: recordQueryKey(d, id) }); void qc.invalidateQueries({ queryKey: ['tokenURI', d.chainId, d.collection.address, id.toString()] }); }
   };
   const claim = async () => {
-    const r = await claimTx.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi, functionName: 'claim', args: [id] });
-    if (r.ok) money.refetch();
+    const r = await claimTx.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi as Abi, functionName: 'claim', args: [id] });
+    if (r.ok) {
+      qc.setQueryData<Map<string, TokenMoney>>(money.key, (m) => (m && m.get(id.toString()) ? new Map(m).set(id.toString(), { ...m.get(id.toString())!, claimable: 0n }) : m));
+      void money.refetch();
+    }
   };
   const burn = async () => {
-    const r = await burnTx.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi, functionName: 'burn', args: [id] });
+    const r = await burnTx.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi as Abi, functionName: 'burn', args: [id] });
     if (r.ok) {
       setConfirmBurn(false);
-      refetch();
-      money.refetch();
+      if (t) qc.setQueryData(recordQueryKey(d, id), { ...t, owner: undefined, exists: false, burned: true });
+      void qc.invalidateQueries({ queryKey: recordQueryKey(d, id) });
+      void money.refetch();
     }
   };
 
@@ -69,15 +95,17 @@ export function Nft({ idParam }: { idParam: string }) {
         <div className="stack">
           <div className="seg" role="group" aria-label="Image">
             <button aria-pressed={view === 'chain'} onClick={() => setView('chain')}>On-chain image</button>
-            <button aria-pressed={view === 'terminal'} onClick={() => setView('terminal')} disabled={!t}>Terminal design preview</button>
+            <button aria-pressed={view === 'terminal'} onClick={() => setView('terminal')} disabled={!t}>Reference render</button>
           </div>
-          <div className="art-frame">{t ? (view === 'chain' ? <OnChainImage t={t} size="large" /> : <TerminalPreview t={t} />) : <span className="skeleton" style={{ width: '30%' }} />}</div>
+          <div className="art-frame">
+            {t?.burned ? <NoImage t={t} /> : view === 'chain' ? (meta?.image ? <ArtImage src={meta.image} alt={`${meta.name ?? `NFT ${id}`}, image from tokenURI`} eager /> : local ? <ArtImage src={local} alt={`NFT ${id}`} eager /> : <span className="skeleton" style={{ width: '30%' }} />) : local ? <ArtImage src={local} alt={`Reference render of NFT ${id}`} eager /> : <span className="skeleton" style={{ width: '30%' }} />}
+          </div>
           <p className="small muted">
             {view === 'chain'
-              ? d.network.testnet
-                ? 'This testnet deployment uses the placeholder renderer; its tokenURI image is a test aid, not the final art.'
-                : 'Image and metadata returned by the contract (tokenURI).'
-              : 'Rendered in this browser by the Terminal reference renderer (art/terminal) from the on-chain record. A design preview, not what the contract returns here.'}
+              ? meta
+                ? <>Image and metadata returned by the contract (tokenURI). {matches === true ? 'Byte-identical to the reference renderer run in this browser.' : matches === false ? 'It differs from the reference renderer run in this browser.' : null}</>
+                : 'Reading tokenURI from the contract; shown meanwhile: the reference renderer’s image for this record.'
+              : 'Rendered in this browser by the Terminal reference renderer (art/terminal) from the on-chain record.'}
           </p>
         </div>
         <div className="stack-lg">
@@ -112,11 +140,11 @@ export function Nft({ idParam }: { idParam: string }) {
                 ) : null}
               </section>
 
-              {traits || (t.meta?.attributes?.length ?? 0) > 0 ? (
+              {traits || (meta?.attributes?.length ?? 0) > 0 ? (
                 <section className="panel" aria-labelledby="tr-h">
                   <h2 id="tr-h" className="label" style={{ fontSize: 'var(--t-label)', fontWeight: 400 }}>Attributes</h2>
                   <dl className="kv" style={{ marginTop: 12 }}>
-                    {t.meta?.attributes.map((a) => (
+                    {meta?.attributes.map((a) => (
                       <FragmentKV key={`c-${a.trait_type}`} k={a.trait_type} v={String(a.value)} />
                     ))}
                   </dl>

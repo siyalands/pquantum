@@ -3,7 +3,7 @@
 //
 //   contracts/integration/deployments/<chainId>.json  -> src/generated/deployments/<chainId>.json
 //   contracts/integration/abi/*.json                    -> src/generated/abi.ts  (typed `as const` for viem)
-//   brand/fonts/IBMPlexMono-*.ttf                       -> src/assets/fonts/ (OFL.txt -> public/)
+//   brand/fonts/IBMPlexMono-*.ttf                       -> src/generated/fonts/*.woff2, subset (OFL.txt -> public/)
 //   brand/logo/{mark,wordmark,lockup}-on-dark.svg       -> public/brand/
 //   art/terminal/{generator.js,data/*.js}               -> src/generated/pq-terminal.js (ESM wrapper)
 //   miner/testdata/curves.json (two throwaway curves)   -> src/generated/bench-curves.json
@@ -15,6 +15,7 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import subsetFont from 'subset-font';
 
 const web = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = join(web, '..');
@@ -52,12 +53,38 @@ for (const [file, name] of Object.entries(abiNames)) {
 }
 if (write(out('abi.ts'), abiTs)) changed.push('abi.ts');
 
+// Public copies for integrators (Docs, "For builders"): /abi/<Contract>.json and /deployments/<chainId>.json, served
+// from the site itself so they always match the build that shows the addresses.
+const pubAbi = join(web, 'public', 'abi');
+mkdirSync(pubAbi, { recursive: true });
+for (const f of ['Collection', 'TestnetCollection', 'Hook', 'TestnetHook', 'Token', 'Renderer']) {
+  const abi = JSON.parse(readFileSync(join(abiDir, `${f}.json`), 'utf8'));
+  if (write(join(pubAbi, `${f}.json`), JSON.stringify(abi, null, 1) + '\n')) changed.push(`public/abi/${f}.json`);
+}
+const pubDep = join(web, 'public', 'deployments');
+mkdirSync(pubDep, { recursive: true });
+for (const f of readdirSync(pubDep)) if (!wanted.has(f)) rmSync(join(pubDep, f));
+for (const f of wanted) if (write(join(pubDep, f), readFileSync(out('deployments', f), 'utf8'))) changed.push(`public/deployments/${f}`);
+
 // ---------------------------------------------------------------- brand
 const pub = join(web, 'public');
-const fontsDir = join(web, 'src', 'assets', 'fonts');
+// Fonts: WOFF2 subsets of the brand TTFs (about 15 % of their size). The code points must match the unicode-range
+// in src/styles/global.css; characters outside it fall back to the system monospace font for that glyph only.
+const fontsDir = out('fonts');
 mkdirSync(fontsDir, { recursive: true });
 mkdirSync(join(pub, 'brand'), { recursive: true });
-for (const w of ['Regular', 'Medium', 'SemiBold', 'Bold']) copyFileSync(join(repo, 'brand', 'fonts', `IBMPlexMono-${w}.ttf`), join(fontsDir, `IBMPlexMono-${w}.ttf`));
+const FONT_RANGES = [[0x20, 0x7e], [0xa0, 0xff], [0x2010, 0x2027], [0x2030, 0x203a], [0x2070, 0x209f], [0x2190, 0x2193], [0x2212, 0x2212], [0x2248, 0x2248], [0x2260, 0x2260], [0x2264, 0x2265]];
+const fontText = FONT_RANGES.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => String.fromCodePoint(a + i))).join('');
+for (const w of ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+  const src = readFileSync(join(repo, 'brand', 'fonts', `IBMPlexMono-${w}.ttf`));
+  const target = join(fontsDir, `IBMPlexMono-${w}.woff2`);
+  const stamp = join(fontsDir, `.IBMPlexMono-${w}.src`);
+  const key = `${src.length}:${fontText.length}`;
+  if (existsSync(target) && existsSync(stamp) && readFileSync(stamp, 'utf8') === key) continue;
+  writeFileSync(target, await subsetFont(src, fontText, { targetFormat: 'woff2' }));
+  writeFileSync(stamp, key);
+  changed.push(`fonts/IBMPlexMono-${w}.woff2`);
+}
 copyFileSync(join(repo, 'brand', 'fonts', 'OFL.txt'), join(pub, 'OFL-IBM-Plex-Mono.txt'));
 for (const f of ['mark-on-dark.svg', 'lockup-on-dark.svg', 'token-pq-on-dark.svg', 'mark-on-dark.png']) copyFileSync(join(repo, 'brand', 'logo', f), join(pub, 'brand', f));
 

@@ -1,5 +1,7 @@
-// DecryptedText from React Bits (https://reactbits.dev, github.com/DavidHDev/react-bits), copied unchanged
-// from src/ts-default/TextAnimations/DecryptedText/DecryptedText.tsx on 2026-12-11.
+// DecryptedText from React Bits (https://reactbits.dev, github.com/DavidHDev/react-bits), copied
+// from src/ts-default/TextAnimations/DecryptedText/DecryptedText.tsx on 2026-12-11. One change (2026-12-12): the
+// root element is a plain <span> instead of motion.span (it used no motion feature), so the page does not load the
+// motion library.
 // Copyright (c) 2026 David Haz. MIT + Commons Clause License Condition v1.0: used as part of this website;
 // the component itself may not be sold or redistributed on its own. Full licence text: LICENSE-react-bits.md.
 // @ts-nocheck -- third-party source kept verbatim; its types are not part of this project's strict build.
@@ -15,8 +17,6 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent
 } from 'react';
-import { motion } from 'motion/react';
-import type { HTMLMotionProps } from 'motion/react';
 
 const styles: Record<'wrapper' | 'srOnly' | 'word' | 'cell' | 'ghost' | 'glyph', CSSProperties> = {
   wrapper: {
@@ -57,7 +57,7 @@ const FADE_PEAK = 0.62;
 const FADE_LEAD = 6;
 const SETTLE = 'color 0.7s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1)';
 
-interface DecryptedTextProps extends HTMLMotionProps<'span'> {
+interface DecryptedTextProps extends React.HTMLAttributes<HTMLSpanElement> {
   text: string;
   speed?: number;
   maxIterations?: number;
@@ -628,7 +628,7 @@ export default function DecryptedText({
       : {};
 
   return (
-    <motion.span className={parentClassName} ref={containerRef} style={styles.wrapper} {...animateProps} {...props}>
+    <span className={parentClassName} ref={containerRef} style={styles.wrapper} {...animateProps} {...props}>
       <span style={styles.srOnly}>{chars.join('')}</span>
 
       <span aria-hidden="true">
@@ -664,6 +664,6 @@ export default function DecryptedText({
           )
         )}
       </span>
-    </motion.span>
+    </span>
   );
 }

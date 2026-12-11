@@ -1,0 +1,64 @@
+{
+  "_comment": "Public JSON-RPC endpoints the site reads from (never used for transactions: those go through the visitor's wallet). Every entry is verified by `npm run check:rpc` (CORS for https://pquantum.xyz, chain id, height, large eth_call, Multicall3 batches, eth_getLogs range, estimateGas, receipts, fees). logRange = largest eth_getLogs block range the endpoint accepted (0 = do not send logs to it). The CSP connect-src in vercel.json must list exactly these origins (checked by the build).",
+  "chains": {
+    "11155111": [
+      {
+        "url": "https://ethereum-sepolia-rpc.publicnode.com",
+        "operator": "PublicNode (Allnodes)",
+        "logRange": 10000
+      },
+      {
+        "url": "https://sepolia.gateway.tenderly.co",
+        "operator": "Tenderly",
+        "logRange": 50000
+      },
+      {
+        "url": "https://rpc.sentio.xyz/sepolia",
+        "operator": "Sentio",
+        "logRange": 1000
+      },
+      {
+        "url": "https://eth-sepolia-testnet.api.pocket.network",
+        "operator": "Pocket Network",
+        "logRange": 5000
+      }
+    ],
+    "1": [
+      {
+        "url": "https://ethereum-rpc.publicnode.com",
+        "operator": "PublicNode (Allnodes)",
+        "logRange": 10000
+      },
+      {
+        "url": "https://gateway.tenderly.co/public/mainnet",
+        "operator": "Tenderly",
+        "logRange": 50000
+      },
+      {
+        "url": "https://rpc.sentio.xyz/mainnet",
+        "operator": "Sentio",
+        "logRange": 1000
+      },
+      {
+        "url": "https://eth.api.pocket.network",
+        "operator": "Pocket Network",
+        "logRange": 50000
+      },
+      {
+        "url": "https://rpc.mevblocker.io",
+        "operator": "MEV Blocker (CoW DAO)",
+        "logRange": 10000
+      },
+      {
+        "url": "https://eth.rpc.blxrbdn.com",
+        "operator": "bloXroute",
+        "logRange": 0
+      },
+      {
+        "url": "https://eth.blockrazor.xyz",
+        "operator": "BlockRazor",
+        "logRange": 0
+      }
+    ]
+  }
+}

@@ -1,17 +1,21 @@
 // Hash routing: the site is static files with no server, so every route must survive a reload anywhere
-// (any static host, IPFS, a file share) without rewrite rules.
+// (any static host, IPFS, a file share) without rewrite rules. Parsing rules: lib/route.ts.
 
-import { useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from 'react';
+import { startTransition, useEffect, useState, type AnchorHTMLAttributes } from 'react';
+import { pathFromHash } from './lib/route';
+import { prefetchRoute } from './prefetch';
+
+export { match } from './lib/route';
 
 export function currentPath(): string {
-  const h = window.location.hash.replace(/^#/, '');
-  return h.startsWith('/') ? h : '/';
+  return pathFromHash(window.location.hash);
 }
 
 export function useRoute(): string {
   const [path, setPath] = useState(currentPath);
   useEffect(() => {
-    const on = () => setPath(currentPath());
+    // A transition keeps the current page on screen until the next one is ready (no blank flash while its code loads).
+    const on = () => startTransition(() => setPath(currentPath()));
     addEventListener('hashchange', on);
     return () => removeEventListener('hashchange', on);
   }, []);
@@ -22,28 +26,16 @@ export function navigate(to: string) {
   window.location.hash = to;
 }
 
-export function Link({ to, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { to: string }) {
-  const href = `#${to}`;
+/** In-site link (always "#/…"). Hover, focus or touch starts loading the page's code and data. */
+export function Link({ to, onMouseEnter, onFocus, onTouchStart, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { to: string }) {
+  const warm = () => prefetchRoute(to);
   return (
     <a
-      href={href}
-      onClick={(e: MouseEvent<HTMLAnchorElement>) => {
-        onClick?.(e);
-      }}
+      href={`#${to.startsWith('/') ? to : '/'}`}
+      onMouseEnter={(e) => { warm(); onMouseEnter?.(e); }}
+      onFocus={(e) => { warm(); onFocus?.(e); }}
+      onTouchStart={(e) => { warm(); onTouchStart?.(e); }}
       {...rest}
     />
   );
-}
-
-/** Matches "/nft/:id" style patterns. */
-export function match(pattern: string, path: string): Record<string, string> | null {
-  const p = pattern.split('/').filter(Boolean);
-  const s = path.split('?')[0].split('/').filter(Boolean);
-  if (p.length !== s.length) return null;
-  const out: Record<string, string> = {};
-  for (let i = 0; i < p.length; i++) {
-    if (p[i].startsWith(':')) out[p[i].slice(1)] = decodeURIComponent(s[i]);
-    else if (p[i] !== s[i]) return null;
-  }
-  return out;
 }

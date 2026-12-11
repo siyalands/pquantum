@@ -1,11 +1,18 @@
-// Live protocol state: one multicall every 12 s (one slot) for the collection, the hook, the token and the pool.
-// Derived numbers that move every second (the level decays by itself) are computed client-side from levelState()
-// with the mirrored controller in lib/math.ts, and checked against the contract's own currentLevel() at each read.
+// Live protocol state: ONE eth_call (Multicall3) every 12 s (one slot) for the collection, the hook, the token, the
+// pool and the block number/timestamp, shared by every component through the query cache and paused while the tab
+// is hidden. The last answer is kept in localStorage, so a reload shows the last known values at once (marked as
+// "updating") while the first read is in flight. Derived numbers that move every second (the level decays by
+// itself) are computed client-side from levelState() with the mirrored controller in lib/math.ts, and checked
+// against the contract's own currentLevel() at each read.
 
-import { useBlock, useReadContracts } from 'wagmi';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { parseAbi } from 'viem';
 import { useDeployment } from './deployment';
 import { useNow } from './clock';
+import { poolFor } from '../web3/config';
+import { multicall, val, type ViewCall } from '../web3/multicall';
+import { loadLocal, saveLocal } from '../lib/persist';
+import type { Deployment } from '../config/deployments';
 import * as M from '../lib/math';
 
 export const stateViewAbi = parseAbi([
@@ -46,88 +53,117 @@ export interface ProtocolState {
   blockTimestamp: number | null;
 }
 
+export const PROTOCOL_INTERVAL = 12_000;
+const cacheKey = (d: Deployment) => `pq.state.${d.chainId}.${d.collection.address}`;
+export const protocolKey = (d: Deployment) => ['protocol', d.chainId, d.collection.address] as const;
+
+export async function fetchProtocol(d: Deployment): Promise<ProtocolState> {
+  const c = { address: d.collection.address, abi: d.collection.abi };
+  const h = { address: d.hook.address, abi: d.hook.abi };
+  const t = { address: d.token.address, abi: d.token.abi };
+  const sv = { address: d.network.uniswap.stateView, abi: stateViewAbi };
+  const poolId = d.manifest.pool.poolId;
+  const calls: ViewCall[] = [
+    { ...c, functionName: 'totalMinted' },
+    { ...c, functionName: 'totalBurned' },
+    { ...c, functionName: 'levelState' },
+    { ...c, functionName: 'START_BITS' },
+    { ...c, functionName: 'LAUNCH_BITS' },
+    { ...c, functionName: 'MINT_START' },
+    { ...c, functionName: 'mintPrice' },
+    { ...c, functionName: 'currentLevel' },
+    { ...c, functionName: 'requiredBits' },
+    { ...c, functionName: 'liveEligible' },
+    { ...c, functionName: 'revealCursor' },
+    { ...c, functionName: 'hookDue' },
+    { ...h, functionName: 'launched' },
+    { ...h, functionName: 'tradingSince' },
+    { ...h, functionName: 'launchReserve' },
+    { ...h, functionName: 'queue' },
+    { ...h, functionName: 'projectDue' },
+    { ...h, functionName: 'currentFee' },
+    { ...h, functionName: 'capNow' },
+    { ...h, functionName: 'launchLiquidity' },
+    { ...h, functionName: 'launchEthUsed' },
+    { ...h, functionName: 'totals' },
+    { ...t, functionName: 'totalSupply' },
+    { ...t, functionName: 'launchSupply' },
+    { ...sv, functionName: 'getSlot0', args: [poolId] },
+    { ...sv, functionName: 'getLiquidity', args: [poolId] },
+  ];
+  const { results: r, blockNumber, blockTimestamp } = await multicall(poolFor(d.chainId), calls);
+  // The collection's core values must be there; pool values may fail before the pool exists.
+  for (const i of [0, 1, 2, 6]) if (!r[i].ok) throw new Error('The collection did not answer (unexpected contract response).');
+  const ls = val<readonly [number, bigint, bigint]>(r[2], [0, 0n, 0n]);
+  const tt = val<readonly [bigint, bigint, bigint, bigint, bigint]>(r[21], [0n, 0n, 0n, 0n, 0n]);
+  const s0 = val<readonly [bigint, number, number, number]>(r[24], [0n, 0, 0, 0]);
+  const state: ProtocolState = {
+    totalMinted: val(r[0], 0n),
+    totalBurned: val(r[1], 0n),
+    storedLevel: Number(ls[0]),
+    lastMintTime: Number(ls[1]),
+    lastMintBlock: ls[2],
+    startBits: Number(val(r[3], d.manifest.constants.startBits)),
+    launchBits: Number(val(r[4], d.manifest.constants.launchBits)),
+    mintStart: Number(val(r[5], d.manifest.constants.mintStart)),
+    mintPrice: val(r[6], 0n),
+    currentLevelAtRead: Number(val(r[7], 0)),
+    requiredBitsAtRead: Number(val(r[8], 0)),
+    liveEligible: val(r[9], 0n),
+    revealCursor: val(r[10], 0n),
+    hookDue: val(r[11], 0n),
+    launched: val(r[12], false),
+    tradingSince: Number(val(r[13], 0n)),
+    launchReserve: val(r[14], 0n),
+    queue: val(r[15], 0n),
+    projectDue: val(r[16], 0n),
+    currentFeeAtRead: Number(val(r[17], 0)),
+    capNow: val(r[18], 0n),
+    launchLiquidity: val(r[19], 0n),
+    launchEthUsed: val(r[20], 0n),
+    totals: { funded: tt[0], fees: tt[1], spentOnBuyback: tt[2], tokenBurned: tt[3], projectPaid: tt[4] },
+    tokenSupply: val(r[22], 0n),
+    launchSupply: val(r[23], 0n),
+    sqrtPriceX96: s0[0],
+    poolLiquidity: val(r[25], 0n),
+    blockNumber,
+    blockTimestamp,
+  };
+  saveLocal(cacheKey(d), { at: Date.now(), state });
+  return state;
+}
+
+export function protocolQuery(d: Deployment) {
+  const cached = loadLocal<{ at: number; state: ProtocolState }>(cacheKey(d));
+  return {
+    queryKey: protocolKey(d),
+    queryFn: () => fetchProtocol(d),
+    refetchInterval: PROTOCOL_INTERVAL,
+    staleTime: PROTOCOL_INTERVAL - 2_000,
+    // Last known values from this browser: shown at once, refreshed immediately (they count as stale).
+    initialData: cached?.state,
+    initialDataUpdatedAt: cached ? Math.min(cached.at, Date.now() - PROTOCOL_INTERVAL) : undefined,
+  };
+}
+
+export const prefetchProtocol = (qc: QueryClient, d: Deployment) => qc.prefetchQuery(protocolQuery(d));
+
 export function useProtocol() {
   const d = useDeployment();
-  const c = { address: d.collection.address, abi: d.collection.abi, chainId: d.chainId } as const;
-  const h = { address: d.hook.address, abi: d.hook.abi, chainId: d.chainId } as const;
-  const t = { address: d.token.address, abi: d.token.abi, chainId: d.chainId } as const;
-  const sv = { address: d.network.uniswap.stateView, abi: stateViewAbi, chainId: d.chainId } as const;
-  const poolId = d.manifest.pool.poolId;
-
-  const q = useReadContracts({
-    allowFailure: false,
-    contracts: [
-      { ...c, functionName: 'totalMinted' },
-      { ...c, functionName: 'totalBurned' },
-      { ...c, functionName: 'levelState' },
-      { ...c, functionName: 'START_BITS' },
-      { ...c, functionName: 'LAUNCH_BITS' },
-      { ...c, functionName: 'MINT_START' },
-      { ...c, functionName: 'mintPrice' },
-      { ...c, functionName: 'currentLevel' },
-      { ...c, functionName: 'requiredBits' },
-      { ...c, functionName: 'liveEligible' },
-      { ...c, functionName: 'revealCursor' },
-      { ...c, functionName: 'hookDue' },
-      { ...h, functionName: 'launched' },
-      { ...h, functionName: 'tradingSince' },
-      { ...h, functionName: 'launchReserve' },
-      { ...h, functionName: 'queue' },
-      { ...h, functionName: 'projectDue' },
-      { ...h, functionName: 'currentFee' },
-      { ...h, functionName: 'capNow' },
-      { ...h, functionName: 'launchLiquidity' },
-      { ...h, functionName: 'launchEthUsed' },
-      { ...h, functionName: 'totals' },
-      { ...t, functionName: 'totalSupply' },
-      { ...t, functionName: 'launchSupply' },
-      { ...sv, functionName: 'getSlot0', args: [poolId] },
-      { ...sv, functionName: 'getLiquidity', args: [poolId] },
-    ],
-    query: { refetchInterval: 12_000, staleTime: 6_000, retry: 2 },
-  });
-  const block = useBlock({ chainId: d.chainId, query: { refetchInterval: 12_000, staleTime: 6_000 } });
-
-  let data: ProtocolState | undefined;
-  if (q.data) {
-    const r = q.data;
-    const ls = r[2] as readonly [number, bigint, bigint];
-    const tt = r[21] as readonly [bigint, bigint, bigint, bigint, bigint];
-    const s0 = r[24] as readonly [bigint, number, number, number];
-    data = {
-      totalMinted: r[0] as bigint,
-      totalBurned: r[1] as bigint,
-      storedLevel: Number(ls[0]),
-      lastMintTime: Number(ls[1]),
-      lastMintBlock: ls[2],
-      startBits: Number(r[3]),
-      launchBits: Number(r[4]),
-      mintStart: Number(r[5]),
-      mintPrice: r[6] as bigint,
-      currentLevelAtRead: Number(r[7]),
-      requiredBitsAtRead: Number(r[8]),
-      liveEligible: r[9] as bigint,
-      revealCursor: r[10] as bigint,
-      hookDue: r[11] as bigint,
-      launched: r[12] as boolean,
-      tradingSince: Number(r[13]),
-      launchReserve: r[14] as bigint,
-      queue: r[15] as bigint,
-      projectDue: r[16] as bigint,
-      currentFeeAtRead: Number(r[17]),
-      capNow: r[18] as bigint,
-      launchLiquidity: r[19] as bigint,
-      launchEthUsed: r[20] as bigint,
-      totals: { funded: tt[0], fees: tt[1], spentOnBuyback: tt[2], tokenBurned: tt[3], projectPaid: tt[4] },
-      tokenSupply: r[22] as bigint,
-      launchSupply: r[23] as bigint,
-      sqrtPriceX96: s0[0],
-      poolLiquidity: r[25] as bigint,
-      blockNumber: block.data?.number ?? null,
-      blockTimestamp: block.data ? Number(block.data.timestamp) : null,
-    };
-  }
-  return { data, error: q.error, isLoading: q.isLoading, refetch: q.refetch, isFetching: q.isFetching, dataUpdatedAt: q.dataUpdatedAt };
+  const q = useQuery(protocolQuery(d));
+  const now = useNow();
+  const ageSeconds = q.dataUpdatedAt ? Math.max(0, now - Math.floor(q.dataUpdatedAt / 1000)) : null;
+  return {
+    data: q.data,
+    error: q.error,
+    isLoading: q.isLoading,
+    isFetching: q.isFetching,
+    refetch: q.refetch,
+    dataUpdatedAt: q.dataUpdatedAt,
+    /** Values on screen are older than two polls (RPC slow or failing, or a cached copy). */
+    stale: !!q.data && ageSeconds !== null && ageSeconds > (2 * PROTOCOL_INTERVAL) / 1000,
+    ageSeconds,
+  };
 }
 
 /** Chain time estimate: the local clock, unless it disagrees with the latest block by more than a minute. */

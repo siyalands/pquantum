@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Web3 } from '../web3/Web3';
 import { useConfig, useConnection, useReadContracts } from 'wagmi';
 import { getPublicClient } from 'wagmi/actions';
-import { encodeFunctionData, getAddress, isAddress, type Address, type Hex } from 'viem';
+import { encodeFunctionData, getAddress, isAddress, type Abi, type Address, type Hex } from 'viem';
 import { chooseLevel, nextSerial, remainingWork, type Job, type SearchProgress, type Solution, type SolveProgress } from 'pq-miner';
 import { useLive } from '../state/protocol';
 import { useDeployment } from '../state/deployment';
-import { useMiner } from '../state/miner';
+import { ensureMiner, useMiner } from '../state/miner';
 import { useTx } from '../state/tx';
 import { useNow } from '../state/clock';
 import * as M from '../lib/math';
@@ -14,9 +15,20 @@ import { explainError } from '../lib/errors';
 import { AddressLink, Cells, Empty, Notice, Stat, TxLink, TxStatus } from '../components/ui';
 import { ConnectButton } from '../components/wallet';
 
+// Development only: `import.meta.env.DEV` is the literal `false` in production builds, so the bundler removes the
+// "mine for address" field and its state entirely (checked by a test on the built files).
 const DEV = import.meta.env.DEV;
 
 export function Mine() {
+  useEffect(() => ensureMiner(), []);
+  return (
+    <Web3>
+      <MinePage />
+    </Web3>
+  );
+}
+
+function MinePage() {
   const { address } = useConnection();
   const [devMiner, setDevMiner] = useState('');
   const devValid = DEV && isAddress(devMiner.trim());
@@ -98,7 +110,7 @@ function LevelPanel() {
             Every mint raises the level by 0.25 bit; it falls by 0.25 bit per minute while nobody mints, down to the floor of the epoch ({formatBits(live.floor)}).
             After 60 minutes without a mint the floor itself relaxes by up to 2 bits. Last mint {formatDuration(live.idle)} ago.
             {!live.started ? <> Minting opens at {formatUtc(data.mintStart)}.</> : null}
-            {!data.launched && live.gateLeft <= 1n && live.gateLeft > 0n ? <> The next mint is mint {formatInt(d.tradingOpensAt)}: sent with enough gas it also opens the pool.</> : null}
+            {!data.launched && live.gateLeft <= 1n && live.gateLeft > 0n ? <> The next mint is mint {formatInt(d.tradingOpensAt)}; after it anyone can open the pool on the Token page.</> : null}
           </p>
           {mismatch ? <p className="small" role="status">The local clock and the chain disagree; the contract's own value is {unitsAsBits(data.currentLevelAtRead)} bits.</p> : null}
         </div>
@@ -442,41 +454,34 @@ function SolutionRow({ s, units, serialUsed }: { s: Solution; units?: number; se
       alert('The stored calldata does not match its fields. Not sending.');
       return;
     }
-    let price = 0n, totalMinted = 0n, launched = false;
+    let price = 0n;
     const r = await tx.run({
       chainId: d.chainId,
       address: d.collection.address,
-      abi: d.collection.abi,
+      abi: d.collection.abi as Abi,
       functionName: 'mint',
       args,
       get value() { return price; },
       preflight: async () => {
         if (address.toLowerCase() !== bound) throw new Error(`This lock is bound to ${shortAddr(s.miner)}. Switch to that account in your wallet.`);
         const pc = getPublicClient(config, { chainId: d.chainId })!;
-        const [lvl, p, used, tm, l] = await pc.multicall({
+        const [lvl, p, used, tm] = await pc.multicall({
           allowFailure: false,
           contracts: [
             { address: d.collection.address, abi: d.collection.abi, functionName: 'currentLevel' },
             { address: d.collection.address, abi: d.collection.abi, functionName: 'mintPrice' },
             { address: d.collection.address, abi: d.collection.abi, functionName: 'serialUsed', args: [address, BigInt(s.serial)] },
             { address: d.collection.address, abi: d.collection.abi, functionName: 'totalMinted' },
-            { address: d.hook.address, abi: d.hook.abi, functionName: 'launched' },
           ],
         });
         if (used) throw new Error('This lock was already minted from this address.');
         if (!M.levelAccepted(s.level, Number(lvl))) throw new Error(`The required level is ${unitsAsBits(Number(lvl))} bits right now, above this ${s.level}-bit lock. It is kept and becomes valid as the level falls.`);
         price = p;
-        totalMinted = tm;
-        launched = l;
+        return { totalMinted: tm };
       },
       gasPolicy: (estimate) => {
-        const g = M.mintGasLimit(estimate, totalMinted, launched, d.tradingOpensAt);
-        return {
-          gas: g.gas,
-          note: g.gate
-            ? `Gas limit ${formatInt(g.gas)} (node estimate ${formatInt(estimate)} + 50 % + 600,000 so this mint can open the pool; unused gas is refunded).`
-            : `Price ${formatEth(price)}. Gas limit ${formatInt(g.gas)} (node estimate ${formatInt(estimate)} + 50 %; unused gas is refunded).`,
-        };
+        const gas = M.mintGasLimit(estimate);
+        return { gas, note: `Price ${formatEth(price)}. Gas limit ${formatInt(gas)} (node estimate ${formatInt(estimate)} + 50 %; unused gas is refunded).` };
       },
     });
     if (r.ok && r.hash) await m.client?.markSubmitted(s.id, { txHash: r.hash });
@@ -509,9 +514,8 @@ function SolutionRow({ s, units, serialUsed }: { s: Solution; units?: number; se
           ) : (
             <div className="row">
               <button className="btn" onClick={mint} disabled={tx.busy || status !== 'ready' || !data}>
-                Mint for {live ? formatEth(live.price) : '…'}
+                {tx.busy ? (tx.state.phase === 'checking' ? 'Checking…' : tx.state.phase === 'wallet' ? 'Confirm in wallet…' : 'Minting…') : `Mint for ${live ? formatEth(live.price) : '…'}`}
               </button>
-              {data && !data.launched && data.totalMinted >= d.tradingOpensAt - 1n ? <span className="small muted">Near the gate: the gas limit includes 600,000 extra to open the pool.</span> : null}
             </div>
           )}
           <TxStatus state={tx.state} success={<>Minted. It appears in the collection within a block.</>} />

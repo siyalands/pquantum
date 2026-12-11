@@ -11,6 +11,9 @@ export interface TerminalToken {
 }
 declare const PQTerminal: {
   render(token: TerminalToken, opts?: { showLevel?: boolean }): string;
-  traits(seedHex: string): Record<string, string>;
+  traits(seedHex: string, fallbackSeed?: boolean): Record<string, string>;
+  metadata(token: TerminalToken): string;
+  tokenURI(token: TerminalToken): string;
+  base64(ascii: string): string;
 };
 export default PQTerminal;

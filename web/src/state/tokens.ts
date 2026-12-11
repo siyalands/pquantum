@@ -1,17 +1,29 @@
-import { useQuery } from '@tanstack/react-query';
-import { useConfig, useReadContracts } from 'wagmi';
-import { getPublicClient } from 'wagmi/actions';
+// Per-token data, fetched only for what is on screen.
+//
+// Records (owner, seed, reveal status, level, mint time and block: six cheap views per token) are batched: every
+// record requested within one frame goes out as one Multicall3 eth_call (up to 16 tokens = 96 calls). Revealed
+// records are cached in IndexedDB and shown at once on the next visit; their art can never change.
+//
+// tokenURI is a large call (up to ~1.6M gas, ~10 kB): it is fetched one visible token at a time in batches of four,
+// only for tokens that stay on screen, and cached in IndexedDB once the token is revealed. Until it arrives, the card
+// shows the image the reference renderer (art/terminal) computes in this browser from the record: the contract's
+// tokenURI is byte-identical to it (SPEC 16, 739 test vectors; checked on Sepolia tokens 1 and 2), and the NFT page
+// compares the two for every token it shows.
+
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { Address, Hex } from 'viem';
 import { useDeployment } from './deployment';
-import { parseTokenUri, type TokenMetadata } from '../lib/metadata';
+import { poolFor } from '../web3/config';
+import { multicall, val, type ViewCall } from '../web3/multicall';
+import { idbGetMany, idbSetMany } from '../lib/persist';
 import { epochOf } from '../lib/math';
+import type { Deployment } from '../config/deployments';
 
-export interface TokenInfo {
+export interface TokenRecord {
   id: bigint;
   exists: boolean; // minted and not burned
   burned: boolean;
   owner?: Address;
-  meta: TokenMetadata | null;
   seed?: Hex;
   revealed: boolean;
   fallbackSeed: boolean;
@@ -22,107 +34,203 @@ export interface TokenInfo {
   mintBlock: bigint;
 }
 
-const PER = 7;
+const recKey = (d: Deployment, id: bigint) => `rec:${d.chainId}:${d.collection.address.toLowerCase()}:${id}`;
+const uriKey = (d: Deployment, id: bigint) => `uri:${d.chainId}:${d.collection.address.toLowerCase()}:${id}`;
 
-/** Card data for a list of ids (one multicall). */
-export function useTokens(ids: bigint[]) {
-  const d = useDeployment();
-  const c = { address: d.collection.address, abi: d.collection.abi, chainId: d.chainId } as const;
-  const q = useReadContracts({
-    allowFailure: true,
-    contracts: ids.flatMap((id) => [
-      { ...c, functionName: 'tokenURI' as const, args: [id] as const },
-      { ...c, functionName: 'ownerOf' as const, args: [id] as const },
-      { ...c, functionName: 'seedOf' as const, args: [id] as const },
-      { ...c, functionName: 'revealStatus' as const, args: [id] as const },
-      { ...c, functionName: 'levelOf' as const, args: [id] as const },
-      { ...c, functionName: 'mintedAt' as const, args: [id] as const },
-      { ...c, functionName: 'mintBlock' as const, args: [id] as const },
-    ]),
-    query: { enabled: ids.length > 0, refetchInterval: 24_000, staleTime: 10_000 },
-  });
-  const tokens: TokenInfo[] | undefined = q.data
-    ? ids.map((id, i) => {
-        const r = q.data.slice(i * PER, i * PER + PER);
-        const ok = <T,>(x: { status: string; result?: unknown }) => (x.status === 'success' ? (x.result as T) : undefined);
-        const uri = ok<string>(r[0]);
-        const owner = ok<Address>(r[1]);
-        const seed = ok<readonly [Hex, boolean, boolean]>(r[2]);
-        const mintedAt = Number(ok<bigint>(r[5]) ?? 0n);
-        return {
+// ---------------------------------------------------------------- frame batcher
+function batcher<T>(run: (ids: bigint[]) => Promise<Map<string, T>>, max: number) {
+  let queue: { id: bigint; resolve: (v: T | undefined) => void; reject: (e: unknown) => void }[] = [];
+  let scheduled = false;
+  const flush = async () => {
+    scheduled = false;
+    const q = queue;
+    queue = [];
+    for (let i = 0; i < q.length; i += max) {
+      const part = q.slice(i, i + max);
+      const ids = [...new Set(part.map((x) => x.id))];
+      run(ids).then(
+        (m) => part.forEach((x) => x.resolve(m.get(x.id.toString()))),
+        (e) => part.forEach((x) => x.reject(e)),
+      );
+    }
+  };
+  return (id: bigint) =>
+    new Promise<T | undefined>((resolve, reject) => {
+      queue.push({ id, resolve, reject });
+      if (!scheduled) {
+        scheduled = true;
+        setTimeout(flush, 16);
+      }
+    });
+}
+
+const recordLoaders = new Map<string, (id: bigint) => Promise<TokenRecord | undefined>>();
+function recordLoader(d: Deployment) {
+  const k = `${d.chainId}:${d.collection.address}`;
+  let l = recordLoaders.get(k);
+  if (!l) {
+    l = batcher<TokenRecord>(async (ids) => {
+      const c = { address: d.collection.address, abi: d.collection.abi };
+      const calls: ViewCall[] = ids.flatMap((id) => [
+        { ...c, functionName: 'ownerOf', args: [id] },
+        { ...c, functionName: 'seedOf', args: [id] },
+        { ...c, functionName: 'revealStatus', args: [id] },
+        { ...c, functionName: 'levelOf', args: [id] },
+        { ...c, functionName: 'mintedAt', args: [id] },
+        { ...c, functionName: 'mintBlock', args: [id] },
+      ]);
+      const { results } = await multicall(poolFor(d.chainId), calls);
+      const out = new Map<string, TokenRecord>();
+      const save: [string, unknown][] = [];
+      ids.forEach((id, i) => {
+        const r = results.slice(i * 6, i * 6 + 6);
+        const owner = val<Address | undefined>(r[0], undefined);
+        const seed = val<readonly [Hex, boolean, boolean] | undefined>(r[1], undefined);
+        const mintedAt = Number(val(r[4], 0n));
+        const rec: TokenRecord = {
           id,
           exists: owner !== undefined,
           burned: owner === undefined && mintedAt > 0,
           owner,
-          meta: uri ? parseTokenUri(uri) : null,
           seed: seed?.[0],
           revealed: seed?.[1] ?? false,
           fallbackSeed: seed?.[2] ?? false,
-          revealStatus: Number(ok<number>(r[3]) ?? 0),
-          level: Number(ok<number>(r[4]) ?? 0),
+          revealStatus: Number(val(r[2], 0)),
+          level: Number(val(r[3], 0)),
           epoch: epochOf(id),
           mintedAt,
-          mintBlock: ok<bigint>(r[6]) ?? 0n,
+          mintBlock: val(r[5], 0n),
         };
-      })
-    : undefined;
-  return { tokens, error: q.error, isLoading: q.isLoading, refetch: q.refetch };
+        out.set(id.toString(), rec);
+        if (rec.revealed && rec.mintedAt > 0) save.push([recKey(d, id), rec]);
+      });
+      void idbSetMany(save);
+      return out;
+    }, 16);
+    recordLoaders.set(k, l);
+  }
+  return l;
 }
 
-/** Ids owned by `owner`, found by reading ownerOf for every minted id (no log scanning, works on any RPC). */
-export function useOwnedIds(owner: Address | undefined, totalMinted: bigint | undefined) {
-  const d = useDeployment();
-  const config = useConfig();
-  return useQuery({
-    queryKey: ['owned', d.chainId, d.collection.address, owner, totalMinted?.toString()],
-    enabled: !!owner && totalMinted !== undefined,
-    staleTime: 15_000,
+export const recordQueryKey = (d: Deployment, id: bigint) => ['record', d.chainId, d.collection.address, id.toString()] as const;
+
+export function recordQuery(d: Deployment, id: bigint, live = false) {
+  return {
+    queryKey: recordQueryKey(d, id),
     queryFn: async () => {
-      const pc = getPublicClient(config, { chainId: d.chainId });
-      if (!pc || !owner || totalMinted === undefined) return [];
-      const out: bigint[] = [];
-      const CHUNK = 400n;
-      for (let start = 1n; start <= totalMinted; start += CHUNK) {
-        const ids: bigint[] = [];
-        for (let id = start; id < start + CHUNK && id <= totalMinted; id++) ids.push(id);
-        const res = await pc.multicall({
-          allowFailure: true,
-          contracts: ids.map((id) => ({ address: d.collection.address, abi: d.collection.abi, functionName: 'ownerOf' as const, args: [id] as const })),
+      const r = await recordLoader(d)(id);
+      if (!r) throw new Error(`no record for ${id}`);
+      return r;
+    },
+    staleTime: live ? 10_000 : 60_000,
+    refetchInterval: live ? 24_000 : (false as const),
+  };
+}
+
+/** Cached revealed records from IndexedDB, put into the query cache so cards render before any request. */
+export async function warmRecords(qc: QueryClient, d: Deployment, ids: bigint[]) {
+  const missing = ids.filter((id) => qc.getQueryData(recordQueryKey(d, id)) === undefined);
+  if (!missing.length) return;
+  const got = await idbGetMany<TokenRecord>(missing.map((id) => recKey(d, id)));
+  got.forEach((rec, i) => {
+    if (rec && qc.getQueryData(recordQueryKey(d, missing[i])) === undefined) {
+      // counts as stale (updatedAt 0): shown at once, refreshed in the background for burn/owner changes
+      qc.setQueryData(recordQueryKey(d, missing[i]), rec, { updatedAt: 0 });
+    }
+  });
+}
+
+export function useRecord(id: bigint | null, opts: { live?: boolean; enabled?: boolean } = {}) {
+  const d = useDeployment();
+  return useQuery({ ...recordQuery(d, id ?? 0n, opts.live), enabled: id !== null && id > 0n && opts.enabled !== false });
+}
+
+// ---------------------------------------------------------------- tokenURI
+const uriLoaders = new Map<string, (id: bigint) => Promise<string | null | undefined>>();
+function uriLoader(d: Deployment) {
+  const k = `${d.chainId}:${d.collection.address}`;
+  let l = uriLoaders.get(k);
+  if (!l) {
+    l = batcher<string | null>(async (ids) => {
+      const cached = await idbGetMany<string>(ids.map((id) => uriKey(d, id)));
+      const out = new Map<string, string | null>();
+      const need: bigint[] = [];
+      ids.forEach((id, i) => (cached[i] ? out.set(id.toString(), cached[i]!) : need.push(id)));
+      if (need.length) {
+        const c = { address: d.collection.address, abi: d.collection.abi };
+        const { results } = await multicall(
+          poolFor(d.chainId),
+          need.flatMap((id) => [
+            { ...c, functionName: 'tokenURI', args: [id] },
+            { ...c, functionName: 'seedOf', args: [id] },
+          ]),
+          { timeoutMs: 12_000 },
+        );
+        const save: [string, unknown][] = [];
+        need.forEach((id, i) => {
+          const uri = val<string | null>(results[i * 2], null);
+          const seed = val<readonly [Hex, boolean, boolean] | undefined>(results[i * 2 + 1], undefined);
+          out.set(id.toString(), uri);
+          if (uri && seed?.[1]) save.push([uriKey(d, id), uri]); // revealed art never changes
         });
-        res.forEach((r, i) => {
-          if (r.status === 'success' && (r.result as string).toLowerCase() === owner.toLowerCase()) out.push(ids[i]);
-        });
+        void idbSetMany(save);
       }
       return out;
-    },
+    }, 4);
+    uriLoaders.set(k, l);
+  }
+  return l;
+}
+
+/** The contract's tokenURI (null for a burned token). Cached forever once revealed. */
+export function useTokenUri(id: bigint | null, enabled = true) {
+  const d = useDeployment();
+  return useQuery({
+    queryKey: ['tokenURI', d.chainId, d.collection.address, id?.toString()],
+    queryFn: async () => (await uriLoader(d)(id!)) ?? null,
+    enabled: enabled && id !== null && id > 0n,
+    staleTime: 60_000, // a refetch of a revealed token is an IndexedDB hit, not a request
+    gcTime: 10 * 60_000,
   });
 }
 
-/** Extra per-token money data: claimable rent, burn reward, burn gates. */
+// ---------------------------------------------------------------- rent, burn reward, burn gates
+export interface TokenMoney {
+  claimable: bigint;
+  burnReward: bigint;
+  canBurn: boolean;
+  hasNext: boolean;
+  readyAt: number;
+}
+
+export const moneyKey = (d: Deployment, ids: bigint[]) => ['money', d.chainId, d.collection.address, ids.map(String).join(',')] as const;
+
 export function useTokenMoney(ids: bigint[]) {
   const d = useDeployment();
-  const c = { address: d.collection.address, abi: d.collection.abi, chainId: d.chainId } as const;
-  const q = useReadContracts({
-    allowFailure: true,
-    contracts: ids.flatMap((id) => [
-      { ...c, functionName: 'claimable' as const, args: [id] as const },
-      { ...c, functionName: 'burnReward' as const, args: [id] as const },
-      { ...c, functionName: 'canBurn' as const, args: [id] as const },
-    ]),
-    query: { enabled: ids.length > 0, refetchInterval: 12_000 },
-  });
-  const map = new Map<string, { claimable: bigint; burnReward: bigint; canBurn: boolean; hasNext: boolean; readyAt: number }>();
-  if (q.data)
-    ids.forEach((id, i) => {
-      const r = q.data.slice(i * 3, i * 3 + 3);
-      const cb = r[2].status === 'success' ? (r[2].result as readonly [boolean, boolean, bigint]) : undefined;
-      map.set(id.toString(), {
-        claimable: r[0].status === 'success' ? (r[0].result as bigint) : 0n,
-        burnReward: r[1].status === 'success' ? (r[1].result as bigint) : 0n,
-        canBurn: cb?.[0] ?? false,
-        hasNext: cb?.[1] ?? false,
-        readyAt: Number(cb?.[2] ?? 0n),
+  const q = useQuery({
+    queryKey: moneyKey(d, ids),
+    enabled: ids.length > 0,
+    refetchInterval: 24_000,
+    staleTime: 10_000,
+    placeholderData: (prev) => prev,
+    queryFn: async () => {
+      const c = { address: d.collection.address, abi: d.collection.abi };
+      const { results } = await multicall(
+        poolFor(d.chainId),
+        ids.flatMap((id) => [
+          { ...c, functionName: 'claimable', args: [id] },
+          { ...c, functionName: 'burnReward', args: [id] },
+          { ...c, functionName: 'canBurn', args: [id] },
+        ]),
+      );
+      const map = new Map<string, TokenMoney>();
+      ids.forEach((id, i) => {
+        const r = results.slice(i * 3, i * 3 + 3);
+        const cb = val<readonly [boolean, boolean, bigint] | undefined>(r[2], undefined);
+        map.set(id.toString(), { claimable: val(r[0], 0n), burnReward: val(r[1], 0n), canBurn: cb?.[0] ?? false, hasNext: cb?.[1] ?? false, readyAt: Number(cb?.[2] ?? 0n) });
       });
-    });
-  return { map, refetch: q.refetch, isLoading: q.isLoading, error: q.error };
+      return map;
+    },
+  });
+  return { map: q.data ?? new Map<string, TokenMoney>(), refetch: q.refetch, isLoading: q.isLoading, error: q.error, key: moneyKey(d, ids) };
 }

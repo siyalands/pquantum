@@ -142,16 +142,13 @@ describe('SPEC 15: fee decay, cap, pool maths', () => {
 
 describe('gas policy (SPEC 18.4, 20.1)', () => {
   it('adds headroom to the node estimate', () => {
-    expect(M.mintGasLimit(866_000n, 10n, false, 1016n)).toEqual({ gas: 1_299_000n, gate: false });
+    expect(M.mintGasLimit(866_000n)).toBe(1_299_000n);
   });
-  it('adds 600,000 from the 1,015th mint until the pool is open', () => {
-    expect(M.mintGasLimit(245_000n, 1015n, false, 1016n)).toEqual({ gas: 367_500n + 600_000n, gate: true });
-    expect(M.mintGasLimit(245_000n, 1020n, false, 1016n).gate).toBe(true);
-    expect(M.mintGasLimit(245_000n, 1020n, true, 1016n).gate).toBe(false);
-    expect(M.mintGasLimit(245_000n, 1014n, false, 1016n).gate).toBe(false);
+  it('adds nothing near the gate (the pool opens only through openPool())', () => {
+    expect(M.mintGasLimit(245_000n)).toBe(367_500n);
   });
   it('never exceeds the per-transaction cap', () => {
-    expect(M.mintGasLimit(16_000_000n, 1015n, false, 1016n).gas).toBe(M.TX_GAS_CAP);
+    expect(M.mintGasLimit(16_000_000n)).toBe(M.TX_GAS_CAP);
   });
 });
 

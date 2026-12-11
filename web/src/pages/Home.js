@@ -1,0 +1,20 @@
+import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+import { lazy, Suspense } from 'react';
+import DecryptedText from '../components/reactbits/DecryptedText';
+import { Link } from '../router';
+import { MarkField, Stat } from '../components/ui';
+import { useSite } from '../state/site';
+// The live numbers need the chain code; the rest of the page paints without it. The skeleton has the final layout.
+const HomeLive = lazy(() => import('./HomeLive'));
+export function LiveSkeleton({ name }) {
+    return (_jsxs(_Fragment, { children: [_jsxs("div", { className: "section-head", children: [_jsxs("h2", { children: ["Live from ", name] }), _jsx("span", { className: "status-line", children: "reading\u2026" })] }), _jsx("div", { className: "stats", children: ['Level', 'Mint price', 'NFTs minted', 'Pool'].map((l) => _jsx(Stat, { label: l, loading: true, value: "", sub: " " }, l)) }), _jsx("div", { className: "panel flat live-epoch-placeholder", style: { marginTop: 16 }, "aria-hidden": "true" })] }));
+}
+export function Home() {
+    const d = useSite();
+    return (_jsxs(_Fragment, { children: [_jsx("section", { className: "hero", children: _jsxs("div", { className: "wrap", children: [_jsxs("div", { children: [_jsxs("p", { className: "label enter", children: ["Proof of work on Ethereum", d.network.testnet ? ` · ${d.network.name} testnet` : ''] }), _jsx("h1", { style: { marginTop: 16 }, children: _jsx(DecryptedText, { text: "Break a lock. Mint the proof.", animateOn: "view", sequential: true, revealDirection: "start", speed: 28, characters: "0123456789abcdef" }) }), _jsx("p", { className: "lead enter-2", children: "Every lock is a small elliptic-curve problem derived from your own address: find the number k with k\u00B7G = P. Your browser solves it, the contract checks it, and the answer mints an NFT. The level, in bits, is the size of the lock the network requires right now." }), _jsxs("div", { className: "row enter-3", children: [_jsx(Link, { to: "/mine", className: "btn plain", children: "Start mining" }), _jsx(Link, { to: "/docs", className: "btn ghost plain", children: "How it works" })] })] }), _jsx(MarkField, { className: "hero-field" })] }) }), _jsx("section", { className: "section", children: _jsx("div", { className: "wrap", children: _jsx(Suspense, { fallback: _jsx(LiveSkeleton, { name: d.network.name }), children: _jsx(HomeLive, {}) }) }) }), _jsx("section", { className: "section", children: _jsxs("div", { className: "wrap", children: [_jsx("h2", { children: "Four steps" }), _jsx("ol", { className: "grid grid-4", style: { listStyle: 'none', padding: 0, marginTop: 24 }, children: [
+                                ['01', 'Derive', 'Your address, a serial and the level give a fresh curve y² = x³ − 3x + b and two points G and P. Nobody else has this lock.'],
+                                ['02', 'Break', 'Your browser searches for k with k·G = P, on every CPU core (WebAssembly) or the GPU (WebGPU). Each +2 bits doubles the work.'],
+                                ['03', 'Mint', 'Send k with the mint price. The contract re-derives the lock, checks the answer and mints the NFT to the address the lock belongs to.'],
+                                ['04', 'Hold or burn', 'Later mints pay rent to earlier NFTs. Burning an NFT pays its rent and mints PQ. At 1,016 NFTs a Uniswap v4 pool opens.'],
+                            ].map(([n, t, s]) => (_jsxs("li", { className: "panel", children: [_jsx("span", { className: "label", children: n }), _jsx("h3", { style: { marginTop: 8 }, children: t }), _jsx("p", { className: "small muted", style: { marginTop: 8 }, children: s })] }, n))) }), _jsxs("p", { className: "small muted", style: { marginTop: 24 }, children: ["No owner and no admin keys in the mainnet contracts; every rule is fixed at deployment.", ' ', d.network.testnet ? 'This testnet deployment uses the testnet variants, which add a sweep for the deployer. ' : '', _jsx(Link, { to: "/docs", children: "Read the rules and the risks" }), "."] })] }) })] }));
+}

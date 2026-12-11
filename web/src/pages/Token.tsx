@@ -1,18 +1,25 @@
 import { useConnection, useReadContract } from 'wagmi';
+import { Web3 } from '../web3/Web3';
 import { useLive } from '../state/protocol';
 import { useDeployment } from '../state/deployment';
-import { useTx } from '../state/tx';
-import { Cells, Notice, Stat, TxStatus, AddressLink } from '../components/ui';
+import { Cells, Notice, Stat, AddressLink } from '../components/ui';
 import * as M from '../lib/math';
 import { formatBps, formatClock, formatEth, formatEthShort, formatInt, formatPQ, formatUtc } from '../lib/format';
 import { explainError } from '../lib/errors';
 
 export function Token() {
+  return (
+    <Web3>
+      <TokenPage />
+    </Web3>
+  );
+}
+
+function TokenPage() {
   const d = useDeployment();
   const { data, live, error, refetch } = useLive();
   const { address } = useConnection();
-  const bal = useReadContract({ address: d.token.address, abi: d.token.abi, functionName: 'balanceOf', args: address ? [address] : undefined, chainId: d.chainId, query: { enabled: !!address, refetchInterval: 12_000 } });
-  const openTx = useTx();
+  const bal = useReadContract({ address: d.token.address, abi: d.token.abi, functionName: 'balanceOf', args: address ? [address] : undefined, chainId: d.chainId, query: { enabled: !!address, refetchInterval: 30_000, staleTime: 15_000 } });
   const loading = !data || !live;
 
   if (error && !data) return <div className="wrap section"><Notice kind="error" title="Cannot read the token and the hook." action={<button className="btn small" onClick={() => refetch()}>Retry</button>}>{explainError(error)}</Notice></div>;
@@ -52,15 +59,10 @@ export function Token() {
               <p className="figure" style={{ margin: '12px 0' }}>{formatInt(minted)} <span className="muted" style={{ fontWeight: 400, fontSize: 'var(--t-h3)' }}>/ {formatInt(gate)}</span></p>
               <Cells total={64} done={Math.floor((Number(minted) / Number(gate)) * 64)} label={`${minted} of ${gate} NFTs minted`} />
               <p className="small muted" style={{ marginTop: 12 }}>
-                The mint that creates NFT {formatInt(gate)} opens the pool in the same transaction if it is sent with enough gas (this site adds 600,000 to the
-                estimate for it). Otherwise anyone can call openPool() afterwards.
+                {minted >= gate
+                  ? 'The pool is not open yet. It can be opened now; it opens with a separate openPool() transaction on the hook, never inside a mint.'
+                  : <>The pool is not open yet. It can be opened once NFT {formatInt(gate)} exists, with a separate openPool() transaction on the hook; mints never open it.</>}
               </p>
-              {minted >= gate ? (
-                <div className="stack" style={{ marginTop: 12 }}>
-                  <button className="btn" disabled={!address || openTx.busy} onClick={() => openTx.run({ chainId: d.chainId, address: d.hook.address, abi: d.hook.abi, functionName: 'openPool' })}>Open the pool</button>
-                  <TxStatus state={openTx.state} success="The pool is open." />
-                </div>
-              ) : null}
             </div>
             <div className="panel">
               <span className="label">Launch reserve</span>

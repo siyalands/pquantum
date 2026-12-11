@@ -1,0 +1,284 @@
+PQuantum website - hardening, speed and RPC report
+====================================================
+Date: 2026-12-12. Scope: web/ only. Target: the Sepolia deployment in contracts/integration/deployments/11155111.json
+(collection 0x9536fC95A836848aD83a2f4E138871f6Fe92f50c, SPEC v1.2; nothing minted at the time of the checks).
+Nothing was committed, pushed, deployed or sent on-chain. All browser checks ran in Chrome (puppeteer-core, throwaway
+profiles) against the production build served by scripts/serve-dist.mjs with the exact headers of vercel.json.
+
+How to repeat
+  npm run build && npm test
+  node scripts/serve-dist.mjs 4173                                   # dist/ with vercel.json headers, brotli
+  node scripts/e2e.mjs http://127.0.0.1:4173/ wallet,failover,interact,mine
+  node scripts/measure.mjs http://127.0.0.1:4173/ 60                 # RPC requests per page, CSP, long tasks
+  npm run check:rpc                                                  # endpoint table (add --candidates for the survey)
+  node scripts/check-renderer.mjs                                    # browser renderer vs on-chain Renderer, byte for byte
+
+
+1. Versions
+-----------
+                         before      after
+wagmi                    3.7.12      3.7.12   (latest stable; already on the current API: useConnection, mutate)
+viem                     2.58.13     2.58.13  (latest)
+@tanstack/react-query    5.108.7     5.108.7  (latest)
+react / react-dom        19.3.1      19.3.1
+vite / vitest / ts       8.4.2 / 5.1.2 / 7.0.2   unchanged
+motion                   15.0.2      removed  (DecryptedText only used motion.span; now a plain span)
+subset-font (dev)        -           2.10.0   (build-time WOFF2 subsetting)
+npm audit: 0 vulnerabilities. Lockfile updated by npm install/uninstall.
+
+wagmi config (src/web3/config.ts): createConfig with the injected() connector (shimDisconnect) and EIP-6963
+multiInjectedProviderDiscovery, Multicall batching (16 ms window), a custom transport per chain that goes through
+the failover pool (section 3), retryCount 0 (the pool retries). Wallet code is loaded only by the pages that need it.
+
+WalletConnect: not enabled. It needs a project ID from Reown (an account the owner must create), the optional
+package @walletconnect/ethereum-provider and CSP additions (wss://relay.walletconnect.org, rpc/pulse.walletconnect.org,
+frame-src verify.walletconnect.org, explorer images). README.md describes the env var VITE_WALLETCONNECT_PROJECT_ID
+and these steps. No account was created.
+
+Wallet flows verified (scripts/e2e.mjs "wallet", all PASS): connect through an EIP-6963 announcement, account switch,
+wrong network -> banner -> wallet_switchEthereumChain, reconnect on reload, disconnect, stays disconnected after
+reload, no CSP violation, no console error. Provider used: a scripted EIP-1193/EIP-6963 test provider injected into
+the page ("PQ Test Wallet"), not a wallet extension. Reads are forwarded to a public RPC; eth_sendTransaction is
+recorded and refused, so nothing is ever sent.
+
+
+2. Performance
+--------------
+Bundle
+  before: one 716 kB main chunk (218 kB gzip) with React, viem, wagmi, react-query, the miner client and the art
+          generator; 4 TTF fonts of ~137 kB each.
+  after:  entry 259 kB (84 kB gzip): React + shell + light pages. viem/wagmi/react-query (~210 + 157 + 50 kB),
+          the miner (64 kB + 561 kB WASM, Mine page only or when a job is running), the art generator and every
+          page are separate chunks. Chain code starts loading right after first paint; page chunks are prefetched
+          at idle and on hover/focus/touch of a link (the miner only on hover of a Mine link).
+  fonts:  WOFF2 subsets (Basic Latin, Latin-1, punctuation, arrows, sub/superscripts, the maths signs used),
+          14.5-15.5 kB each (was ~137 kB TTF); 400 and 600 preloaded; size-matched local fallback; font-display swap.
+  cache:  /assets/* (hashed) public, max-age=31536000, immutable; index.html max-age=0, must-revalidate.
+
+Lighthouse 13.8 (devtools throttling; desktop 40 ms RTT, 10 Mbps, CPU 1x; mobile 150 ms RTT, 1.6 Mbps, CPU 4x),
+production build served locally with brotli. Two runs each, identical within a few ms.
+  page        profile   score   FCP      LCP      TBT   CLS    TTI      JS / CSS / fonts / total kB
+  Home before desktop   100     ~300     ~500     0     0      ~300     179 / 4 / 187 / 499
+  Home after  desktop   100     213      213      0     0      213      245 / 6 /  64 / 320
+  Home before mobile    85-86   2290     3900     0     0      2290     179 / 4 / 187 / 500
+  Home after  mobile    98      1830     1830     0     0      1830     245 / 6 /  64 / 319
+  Coll before desktop   95      -        1270     -     0.096  -        235 JS, 513 total
+  Coll after  desktop   100     210      510      0     0-0.035 210     243 / 6 / 48 / 301
+  Coll before mobile    80      -        4530     -     0.061  -
+  Coll after  mobile    82      1820     4650     0     0      1820     243 / 6 / 48 / 301
+  (JS "after" includes the idle prefetch of page and chain chunks. Collection mobile LCP is the empty-state text,
+  which on a first visit waits for the first chain read; return visits render the last known values at once.)
+
+Responsiveness (scripts/e2e.mjs "interact", trusted CDP clicks, Event Timing API):
+  worst interaction per page, desktop:        /mine 32, /collection 16, /token 32, /docs 32, / 40 ms
+  worst interaction per page, mobile 4x CPU:  /mine 0*, /collection 16, /token 16, /docs 16, / 32 ms (earlier run: 48)
+  (* no event above the 16 ms reporting threshold). Long tasks > 50 ms: none observed in any run. Gallery scroll:
+  60 fps, worst frame 17 ms (but see section 7: the new deployment has no tokens yet).
+  Page switches use startTransition (old page stays until the new one is ready), stale-while-revalidate query
+  caches restored from localStorage/IndexedDB, and skeletons with the final size. Transaction buttons switch to
+  "Checking…" in the same event.
+
+Mining (scripts/e2e.mjs "mine"): a real 57-bit lock for the test account, solved in the page in 3 s (WASM, 11 of 12
+threads; WebGPU is used by "auto" only from 62 bits, so it was not exercised), while clicking through pages and
+scrolling: median 60 fps, minimum 59-60 fps, worst frame 33 ms, no long task, worst interaction 16-32 ms.
+Choices: hashing stays in workers; default threads = hardwareConcurrency - 1 (one core left free); progress is
+coalesced to at most 4 updates per second (250 ms); job lists refresh on events and every 2 s while running.
+Mint: preflight, simulateContract and gas estimate passed; the preview was on screen when the wallet was asked;
+the recorded transaction (to the collection, value = mintPrice() = 0.000069 ETH, gas 1,292,418 = estimate + 50 %)
+passed eth_call against the Sepolia collection (returns token id 1). Not sent.
+Earlier 54/57/58-bit runs on the previous deployment gave the same picture.
+
+
+3. RPC: endpoints, failover, request budget
+-------------------------------------------
+Design (src/web3/rpcPool.ts, unit-tested in src/web3/rpcPool.test.ts):
+  - reads only; transactions go through the visitor's wallet and its own RPC;
+  - ranked by measured latency (EWMA); chain id verified once per endpoint (cached for the session);
+  - per-request timeout 4 s (8 s for eth_call/eth_getLogs/eth_estimateGas); hedging: if an endpoint has not
+    answered after ~4x its usual latency (0.75-1.5 s, doubled for heavy calls) the next endpoint is asked as well
+    and the first good answer wins, so a hung connection never costs the full timeout;
+  - fail over on timeout, network/CORS error, HTTP 429 (Retry-After honoured), 5xx/4xx, non-JSON, malformed
+    JSON-RPC, rate-limit errors, wrong chain id (endpoint dropped for good), stale block height (> 3 blocks behind
+    the best seen; every multicall carries getBlockNumber for this). Reverts are returned at once (same everywhere);
+  - exponential cooldown per endpoint (10-60 s base, max 5 min); while all are cooling, only the first to recover
+    is tried; one idle endpoint is re-probed every 2 minutes while the page is visible (re-ranking);
+  - eth_getLogs only to endpoints whose measured range allows it (logRange in src/config/rpc-endpoints.json).
+  - VITE_RPC_URLS_<chainId> puts a dedicated provider first (https only); the build fails unless its origin is also
+    in the CSP connect-src. Any key in a VITE_ variable is public in a static site: use an origin-restricted key.
+
+Failover proven in the browser (scripts/e2e.mjs "failover", request interception, every page in turn):
+  first endpoint refused             PASS  first page with data 1.3 s, other pages instant (cached)
+  first two endpoints refused        PASS  2.6 s
+  first endpoint HTTP 429            PASS  1.1 s
+  first endpoint hangs (no answer)   PASS  2.6 s
+  first endpoint answers wrong chain PASS  1.5 s
+  Each scenario: every page shows chain data, keeps updating after a 12 s refresh cycle, no console error, no CSP
+  violation. Unit tests cover the same cases plus stale height, validator rejection, revert, all-fail, recovery.
+  Times are for a first visit with an empty cache.
+
+Endpoint table (npm run check:rpc, final run; CORS checked with Origin https://pquantum.xyz incl. the preflight;
+each tested for chainId, height vs best, eth_call incl. a real tokenURI-size call (the Renderer, ~10 kB result,
+since nothing is minted yet), Multicall3 of 4x tokenURI and 100x ownerOf (Sepolia) / extsload 400 slots and 200
+calls (mainnet), JSON-RPC batch, eth_getLogs range ladder, estimateGas, block + receipt, gasPrice,
+maxPriorityFeePerGas, feeHistory, a burst of 25):
+  Sepolia                                           median  logs     result
+  PublicNode   ethereum-sepolia-rpc.publicnode.com  132 ms  10,000   kept
+  Tenderly     sepolia.gateway.tenderly.co          124 ms  50,000   kept (one 429 seen under the survey's double load)
+  Sentio       rpc.sentio.xyz/sepolia               236 ms   1,000   kept (1 block behind once; within the 3-block rule)
+  Pocket       eth-sepolia-testnet.api.pocket.network 125 ms 5,000*  kept (* measured 10,000; 5,000 configured)
+  thirdweb     sepolia.rpc.thirdweb.com             281 ms   DROPPED after the final check: 429 on every call
+  dropped: 1rpc (usage limit), drpc (no free Sepolia), BlockPI and Ankr (key), rpc.sepolia.org (404), rpc2.sepolia.org,
+  Omnia, ethpandaops, Blast, OnFinality, SubQuery, 0xrpc, ZAN, RockX, therpc, Tatum (rate limit/down/no CORS),
+  Nodies (no CORS header on the preflight), Blockscout (429), mevblocker /sepolia (answers chain id 1).
+  Mainnet
+  PublicNode   ethereum-rpc.publicnode.com          103 ms  10,000   kept
+  Tenderly     gateway.tenderly.co/public/mainnet   103 ms  50,000   kept
+  Sentio       rpc.sentio.xyz/mainnet               301 ms   1,000   kept
+  Pocket       eth.api.pocket.network               107 ms  50,000   kept
+  MEV Blocker  rpc.mevblocker.io                     97 ms  10,000   kept
+  bloXroute    eth.rpc.blxrbdn.com                   99 ms  none     kept (no eth_getLogs; never sent logs)
+  BlockRazor   eth.blockrazor.xyz                   194 ms  none     kept (logs capped at 25 blocks; never sent logs)
+  dropped: thirdweb mainnet (429 on estimateGas/getBlock, 0/25 burst), Blockscout (429), Flashbots (eth_call not
+  allowed), 1rpc, LlamaRPC, Merkle, Cloudflare, Blast, Omnia, OnFinality, ZAN, Nodies, MeowRPC, Ankr.
+  Public endpoints change without notice; rerun npm run check:rpc before a launch.
+
+Request budget (scripts/measure.mjs, 10 s load + 60 s idle, JSON-RPC calls counted inside batches):
+  page          before load / idle per min    after load / idle per min
+  home          2 / 10                        4 / 7
+  mine          2 / 10                        5 / 8
+  collection    3 / 12                        5 / 8
+  my NFTs       2 / 10                        4 / 6
+  nft/1         3 / 17                        12 / 10   (id 1 does not exist yet on the new deployment)
+  token         2 / 10                        6 / 6
+  docs          2 / 10                        6 / 5
+  "after" load includes one eth_chainId per endpoint first used in a session (2-5) and the multicall of 26 reads;
+  idle is one multicall per 12 s, plus per-token reads every 24 s on token pages and one probe per 2 min. Nothing
+  is polled while the tab is hidden. Third-party origins other than RPC: none. CSP violations: 0.
+
+Concurrent visitors (estimate): an idle visitor costs ~7 calls/min = ~0.12 calls/s, spread over 5 endpoints.
+Public endpoints limit per client IP, so visitors do not share a budget; the practical limit is a shared NAT IP
+(office, mobile carrier) and the providers' undisclosed global limits. Assumption: if all traffic went through one
+dedicated provider with 100 requests/s, that is ~800 simultaneous idle visitors (~400 if every one also loads a
+page every 30 s). Owner decision: buy a dedicated provider before mainnet and set VITE_RPC_URLS_1.
+
+My NFTs scale: owned ids come from Transfer logs filtered by recipient (incremental, cached per owner in IndexedDB,
+range chosen per endpoint), checked with ownerOf, cross-checked with balanceOf, with a full ownerOf scan (100 ids per
+call) as fallback; 24 per page with rent/burn reads for that page only. Gallery: virtualised rows of fixed size,
+records for on-screen cards only (batched 16 x 6 calls), tokenURI only after a card stays visible 0.9 s, images
+from the in-browser reference renderer meanwhile. The browser renderer equals the on-chain Renderer byte for byte:
+scripts/check-renderer.mjs, 18 records (sealed, revealed, fallback seed, levels 54-256, ids up to 10^77) all equal
+against Renderer 0x3053282D075c026cF3B1C76D330C5B65b17BAbbC.
+
+
+4. Security review
+------------------
+Severity / finding / resolution
+  High    Footer "RPC settings" let anyone (or a link-following victim) store an arbitrary RPC URL in localStorage:
+          a lying node, and a CSP hole. Removed; replaced by a read-only "RPC status" dialog.
+  Medium  No CSP or security headers. Added in vercel.json (below), tested with zero violations on every page,
+          during mining, during wallet flows and failover.
+  Medium  Transactions were built from RPC data without independent checks. Added src/lib/txGuard.ts (tested):
+          target and chain only from the bundled manifest; allowlist of functions (mint, reveal(Many), claim(Many),
+          burn, withdrawOwed, openPool); mint value must equal the price formula for totalMinted + 1; every other
+          call carries no ETH; gas capped at 16,777,216. Then simulateContract, a preview of target, network, call,
+          value, gas and calldata painted before the wallet opens, and right before sending the wallet's own chain
+          id and account are checked again. No eth_sign, personal_sign, typed data, approve or setApprovalForAll
+          anywhere (a test greps the source).
+  Medium  EIP-6963 wallet icons were rendered from any URL (tracking pixel). Only data:image URIs are shown.
+  Low     Hash routes: malformed percent-encoding threw; long/odd hashes reached matching. src/lib/route.ts parses
+          defensively (printable ASCII, 200 chars, token ids 1..2^64-1); tested.
+  Low     motion library removed (less third-party code in the bundle).
+  Low     External links: rel="noopener noreferrer"; RPC fetches with credentials omit, no referrer, no cache.
+  Info    tokenURI/SVG: parsed as data: JSON; the image is used only as <img src="data:image/...">. No innerHTML,
+          dangerouslySetInnerHTML, eval or new Function anywhere (test).
+  Info    "Mine for address" (dev only) is compiled out: no trace in dist (checked).
+  Info    No source maps, no secrets, no .env content in dist (checked); no remote code at runtime (CSP script-src
+          'self' 'wasm-unsafe-eval'; the WASM is our own file).
+  Info    The +600,000 gas gate rule is gone (SPEC v1.2: mints never open the pool).
+  Accepted  Trusted Types not enforced (wallet extensions inject scripts into the page; risk of breaking them).
+  Accepted  HSTS without "preload" (adding pquantum.xyz to the preload list is an owner decision; hard to undo).
+  Note    Admin view (/admin): shown only when the connected wallet equals addresses.deployer of the manifest; for
+          everyone else it is the not-found page, it has no link anywhere, and its code is a separate chunk fetched
+          only for the deployer. This is presentation only, not access control: openPool() is permissionless
+          on-chain and the code is in the public bundle; hiding it protects nothing and nothing needs protecting.
+          It offers only openPool(); no sweep or other privileged action. Tested (unit + browser).
+
+Final CSP (vercel.json, applies to every path; workers get it from their own response):
+  default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'
+  https://ethereum-sepolia-rpc.publicnode.com https://sepolia.gateway.tenderly.co https://rpc.sentio.xyz
+  https://eth-sepolia-testnet.api.pocket.network https://ethereum-rpc.publicnode.com
+  https://gateway.tenderly.co https://eth.api.pocket.network https://rpc.mevblocker.io https://eth.rpc.blxrbdn.com
+  https://eth.blockrazor.xyz; img-src 'self' data:; style-src 'self'; font-src 'self'; manifest-src 'self';
+  base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; upgrade-insecure-requests
+Other headers: Strict-Transport-Security max-age=63072000; includeSubDomains / X-Content-Type-Options nosniff /
+X-Frame-Options DENY / Referrer-Policy no-referrer / Permissions-Policy (camera, microphone, geolocation, payment,
+usb, serial, hid, bluetooth, midi, sensors, display-capture all off) / Cross-Origin-Opener-Policy
+same-origin-allow-popups / Cross-Origin-Resource-Policy same-origin / X-Permitted-Cross-Domain-Policies none.
+/abi/* and /deployments/* (public JSON for integrators): Access-Control-Allow-Origin *, CORP cross-origin, 5 min cache.
+A unit test asserts connect-src equals the shipped RPC origins exactly; the build checks env-added providers.
+
+What the browser stores
+  localStorage:   pq.chain (selected chain), pq.state.<chain>.<collection> (last protocol read, for instant paint),
+                  pq.miner.prefs / pq.miner.bench / pq.miner.active (miner settings, benchmark, "job running").
+  sessionStorage: pq.rpc.ok.<chain>.<url> (endpoint chain id verified this session).
+  IndexedDB pquantum-miner: mining jobs, distinguished-point chunks and solved locks (level, serial, counter, n,
+                  k). A solution is bound to the miner's address, so a copy is worthless to anyone else.
+  IndexedDB pquantum-cache: revealed token records and tokenURIs (immutable once revealed), owned-id scan
+                  progress per address. Public chain data only; no keys, no personal data.
+
+What a lying or compromised RPC can and cannot do
+  can:    show wrong numbers, wrong ownership, a fake image (still only inside <img>); report a fake successful
+          simulation, so a transaction reverts on-chain and the gas is lost; inflate the gas estimate (capped,
+          unused gas is refunded); hide tokens; stall the page (other endpoints take over; a stale height is
+          rejected). Values are not cross-checked between endpoints (only heights are).
+  cannot: change the target contract or chain (manifest only), add ETH to anything but a mint, make a mint pay
+          more than the price formula (the contract also requires the exact price), ask for a signature or an
+          approval, run script in the page (CSP, no HTML insertion), or send anything: the wallet signs and sends
+          through its own RPC.
+
+Personal details: the production build (dist/), the files under web/ written in this task and this report were
+grepped for the OS user name, host name, absolute local paths, GitHub user names and repository links: none found.
+The only GitHub address under web/src is the third-party React Bits attribution comment in
+src/components/reactbits/DecryptedText.tsx (licence requirement; comments are stripped from the build).
+
+
+5. Docs page
+------------
+"For builders" (src/pages/Builders.tsx, its own chunk loaded after the rest of Docs): live addresses with copy
+buttons, ABI and manifest downloads served by the site (generated by scripts/sync.mjs into public/abi and
+public/deployments), lock derivation and checks from SPEC v1.2 sections 5-8, a worked 54-bit test vector
+(recomputed independently with viem: root, b, G, P, k*G = P, n*G = O, commit and the mint selector all match),
+time expectations from miner/BENCHMARK.md, reading-state function signatures and the event list rendered from the
+bundled ABIs (cannot drift), frontend and gas guidance, the PoolKey (manifest and live poolKey()), and SPEC 22.1
+accepted risks (seed choice by the next block's builder, buyback queue not guaranteed price support, royalties
+must be sent with a call that forwards gas). The rest of Docs was updated for v1.2 (pool opening only through
+openPool(), fallback seeds show base traits, ETH on approve/transfer reverts, review status).
+
+
+6. Clean-clone build
+--------------------
+All tracked files plus the untracked, non-ignored files of web/, miner/, brand/, art/ and
+contracts/integration/{abi,deployments} were copied to an empty directory: npm ci and npm run build succeed
+(sync reads only those). The owner must commit the new files of this task, otherwise Vercel cannot build them:
+web/vercel.json, web/HARDENING.txt, web/scripts/{serve-dist,measure,check-rpc,e2e,check-renderer}.mjs,
+web/src/config/{manifests.ts,rpc-endpoints.json}, web/src/web3/*, web/src/lib/{admin,creditApi,ownedPlan,persist,
+route,txGuard}.ts and their tests, web/src/state/{owned.ts,site.tsx}, web/src/prefetch.ts, web/src/components/
+NotFound.tsx, web/src/pages/{Admin,AdminGate,Builders,HomeLive}.tsx, web/src/generated/fonts/ (or let sync create
+it), web/public/{abi,deployments}/ (also generated by sync). The deleted web/src/assets/fonts/*.ttf and
+web/src/config/wagmi.ts are intentional.
+
+
+7. Not verified
+---------------
+  - A real wallet extension (a scripted EIP-6963 provider was used); WalletConnect (not configured).
+  - The live Vercel deployment's headers (vercel.json was emulated locally by scripts/serve-dist.mjs).
+  - The gallery with thousands of real tokens: the new deployment has none yet. Virtualisation, batching and
+    caching are in place and were measured on the earlier deployment with 2 tokens only.
+  - WebGPU during a solve (auto uses it from 62 bits; the measured solves were 54-58 bits on WASM).
+  - Safari, Firefox and real phones (Chrome desktop and emulated mobile only).
+  - Load from many simultaneous visitors; providers' global limits.
+  - Mainnet: endpoints were tested by script only; there is no mainnet deployment.
+  - "Withdraw credited ETH" with a real credited balance (owed() is 0 for every address on the new deployment);
+    the line is ABI-detected and hidden at 0.
+  - The admin "Open pool" transaction itself (the gate of 1,016 NFTs is far away); its guard, chain check and
+    preview are the same code path as the mint, which was exercised.

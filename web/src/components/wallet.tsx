@@ -1,3 +1,5 @@
+import { Link } from '../router';
+import { ADMIN_PATH, isAdminAddress } from '../lib/admin';
 import { useState } from 'react';
 import { useConnect, useConnection, useConnectors, useDisconnect, useSwitchChain } from 'wagmi';
 import { useDeployment } from '../state/deployment';
@@ -6,7 +8,8 @@ import { explainError } from '../lib/errors';
 import { Dialog } from './ui';
 
 export function ConnectButton({ compact = false }: { compact?: boolean }) {
-  const { address, isConnected, connector } = useConnection();
+  const { address, isConnected, connector, chainId } = useConnection();
+  const d = useDeployment();
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const disconnect = useDisconnect();
@@ -23,6 +26,9 @@ export function ConnectButton({ compact = false }: { compact?: boolean }) {
           title="Wallet"
           footer={
             <>
+              {isAdminAddress(address, d.manifest.addresses.deployer) ? (
+                <Link to={ADMIN_PATH} className="btn ghost plain" onClick={() => setMenu(false)}>Admin</Link>
+              ) : null}
               <button className="btn ghost" onClick={() => setMenu(false)}>Close</button>
               <button className="btn" onClick={() => { disconnect.mutate(); setMenu(false); }}>Disconnect</button>
             </>
@@ -33,6 +39,8 @@ export function ConnectButton({ compact = false }: { compact?: boolean }) {
             <dd className="mono break">{address}</dd>
             <dt>Wallet</dt>
             <dd>{connector?.name ?? 'Browser wallet'}</dd>
+            <dt>Network</dt>
+            <dd>{chainId === d.chainId ? d.network.name : `chain ${chainId ?? 'unknown'} (this site uses ${d.network.name})`}</dd>
           </dl>
         </Dialog>
       </>
@@ -73,7 +81,8 @@ export function ConnectDialog({ open, onClose }: { open: boolean; onClose: () =>
                   disabled={connect.isPending}
                   onClick={() => connect.mutate({ connector: c, chainId: d.chainId }, { onSuccess: onClose })}
                 >
-                  {c.icon ? <img src={c.icon} alt="" width={20} height={20} /> : null}
+                  {connect.isPending && connect.variables?.connector === c ? <span className="dot" aria-hidden="true" /> : null}
+                  {c.icon && /^data:image\/(svg\+xml|png|webp|gif|jpeg)[;,]/.test(c.icon) ? <img src={c.icon} alt="" width={20} height={20} /> : null}
                   {c.name}
                 </button>
               ))}
@@ -93,13 +102,13 @@ export function WrongNetworkBanner() {
   const sw = useSwitchChain();
   if (!isConnected || chainId === undefined || chainId === d.chainId) return null;
   return (
-    <div className="banner" role="region" aria-label="Network">
+    <div className="banner floating" role="region" aria-label="Network">
       <div className="wrap">
         <span>
           Your wallet is on chain {chainId}. This site shows PQuantum on <b>{d.network.name}</b>; transactions need that network.
         </span>
         <button className="btn small" onClick={() => sw.mutate({ chainId: d.chainId })} disabled={sw.isPending}>
-          Switch to {d.network.name}
+          {sw.isPending ? 'Confirm in your wallet…' : `Switch to ${d.network.name}`}
         </button>
         {sw.error ? <span className="small" role="alert">{explainError(sw.error)}</span> : null}
       </div>
