@@ -10,6 +10,8 @@
 
 use std::cell::RefCell;
 
+mod order;
+
 const SENT: u64 = u64::MAX;
 const NOFORCE: u32 = u32::MAX;
 
@@ -909,4 +911,38 @@ pub extern "C" fn export_state() -> usize {
 #[no_mangle]
 pub extern "C" fn export_table() -> usize {
     IO.with(|b| ENG.with(|g| g.borrow().as_ref().map_or(0, |e| e.export_table(&mut b.borrow_mut()))))
+}
+
+/// Group order by baby-step giant-step (see order.rs for the IO layout).
+/// Results are written to IO[0..8]: status, sign_neg, i lo, i hi, |j|, j_neg, ops lo, ops hi.
+/// Returns the status (0 found, 1 composite order detected, 2 not found, 3 bad input, -1 bad limb count).
+#[no_mangle]
+pub extern "C" fn order_count(l: usize) -> i32 {
+    IO.with(|b| {
+        let mut b = b.borrow_mut();
+        macro_rules! m {
+            ($n:literal) => {
+                order::count_order::<$n>(&b)
+            };
+        }
+        let r = match l {
+            1 => m!(1),
+            2 => m!(2),
+            3 => m!(3),
+            4 => m!(4),
+            _ => return -1,
+        };
+        if b.len() < 8 {
+            b.resize(8, 0);
+        }
+        b[0] = r.status;
+        b[1] = r.sign_neg;
+        b[2] = r.i as u32;
+        b[3] = (r.i >> 32) as u32;
+        b[4] = r.jabs;
+        b[5] = r.jneg;
+        b[6] = r.ops as u32;
+        b[7] = (r.ops >> 32) as u32;
+        r.status as i32
+    })
 }

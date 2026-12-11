@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pq-miner demo</title>
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 24px; max-width: 980px; color: #222; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .muted { color: #777; }
+  fieldset { border: 1px solid #ddd; padding: 10px 12px; margin: 14px 0; }
+  label { margin-right: 14px; }
+  input[type=number] { width: 80px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #eee; vertical-align: top; }
+  td.mono, .mono { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
+  button { margin-right: 4px; }
+  #log { white-space: pre-wrap; font: 12px ui-monospace, monospace; background: #f7f7f7; padding: 8px; max-height: 220px; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>pq-miner demo</h1>
+<div class="muted">Mines SPEC locks end to end in this tab: curve search, rho, reference check, mint calldata.
+Jobs and solutions persist in IndexedDB; reload the page mid-way and the job resumes.</div>
+
+<fieldset>
+  <legend>Lock (hard-coded chain / collection / miner of the test vectors)</legend>
+  <div class="mono">chainId <span id="chain"></span> · collection <span id="coll"></span> · miner <span id="minerAddr"></span></div>
+  <p>
+    <label>level <input id="level" type="number" min="40" max="96" value="48"></label>
+    <label>serial <input id="serial" type="number" min="0" value="0"></label>
+    <label>engine
+      <select id="engine"><option>auto</option><option>wasm</option><option>js</option><option>hybrid</option><option>webgpu</option></select>
+    </label>
+    <button id="add">Add job</button>
+    <button id="clear">Clear all</button>
+  </p>
+  <div class="muted" id="env"></div>
+</fieldset>
+
+<h3>Jobs</h3>
+<table><thead><tr><th>job</th><th>status</th><th>progress</th><th></th></tr></thead><tbody id="jobs"></tbody></table>
+
+<h3>Solutions (kept until removed; they never expire on chain)</h3>
+<table><thead><tr><th>lock</th><th>k / commit</th><th>mint calldata</th></tr></thead><tbody id="sols"></tbody></table>
+
+<h3>Log</h3>
+<div id="log"></div>
+
+<script type="module" src="./demo.js"></script>
+</body>
+</html>

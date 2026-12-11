@@ -1,5 +1,81 @@
 # Miner benchmark
 
+## Update C1 (2026-12-11): per-lock curves, curve-search overhead, quieter machine
+
+**Conditions.** Same Apple M6 (12 threads), Node v24.11.1. The machine was **much quieter** than for the original
+numbers below: load average 3.9–5.3 on 12 cores during the measurements (was 25–43), with contract agents running
+`forge` intermittently (2–3 cores) during some runs; each row's load is in `bench/results-search.json`. Quiet-machine
+rho rates (`node bench/search.js`, median of 4 s of chunks): **wasm 1 thread 16.4 M ops/s at L = 2 (≤ 64 bits),
+11.9 M at L = 3 (65–96 bits); 12 threads 126.5 M at L = 2, 84.9 M at L = 3** (load 4.5–5.3). The loaded table below
+had 46.7 M / 30.8 M for 12 threads, so all-core times are ~2.7× shorter than its "loaded" column and close to its
+"idle estimate" column.
+
+### Curve search per lock (measured; SPEC 6 / 18.2)
+
+`node bench/search.js`: real SPEC locks (chain 1, vector collection, serials 5000+), smallest valid counter from 0,
+**one thread**, wasm BSGS (`rust/src/order.rs`, 256 batched lanes, baby table ≤ 2²¹ entries), 2-torsion sieve, all
+contract checks plus a strong primality test. "Solve, 1 thread" = `sqrt(π·p/4)` / the 1-thread rate above; the ratio
+compares like with like (one core each). Against an all-core solve divide the solve time by ~7.7; the job API also runs
+the search on 4 workers (`searchThreads`), so the ratio stays about the same.
+
+| level | locks | counters tried, mean (SPEC 1.575·b) | curves counted | BSGS ops / lock | search time, mean (max) | solve, 1 thread | search / solve |
+|---|---|---|---|---|---|---|---|
+| 40 | 12 | 64 (63) | 23 | 3.8e4 | 14 ms (54) | 0.05 s | 29 % |
+| 44 | 12 | 77 (69) | 25 | 8.8e4 | 18 ms (34) | 0.22 s | 8 % |
+| 48 | 12 | 65 (76) | 23 | 1.6e5 | 21 ms (67) | 0.85 s | 2.4 % |
+| 52 | 12 | 78 (82) | 27 | 3.6e5 | 33 ms (104) | 2.9 s | 1.1 % |
+| **54** | 12 | 99 (85) | 33 | 6.4e5 | **48 ms** (122) | 5.8 s | **0.8 %** |
+| 56 | 12 | 54 (88) | 17 | 4.3e5 | 31 ms (95) | 10.3 s | 0.3 % |
+| 60 | 12 | 108 (95) | 36 | 2.2e6 | 128 ms (353) | 57 s | 0.22 % |
+| 64 | 12 | 76 (101) | 30 | 3.5e6 | 225 ms (457) | 3.8 min | 0.10 % |
+| 68 | 6 | 143 (107) | 50 | 1.2e7 | 0.87 s (2.4) | 20 min | 0.07 % |
+| 72 | 6 | 52 (113) | 19 | 8.0e6 | 0.54 s (1.4) | 67 min | 0.013 % |
+| 76 | 6 | 48 (120) | 15 | 1.5e7 | 1.0 s (1.9) | 5.6 h | 0.005 % |
+| 80 | 3 | 139 (126) | 41 | 6.6e7 | 4.4 s (7.1) | 17 h | 0.007 % |
+| 84 | 3 | 92 (132) | 32 | 1.1e8 | 8.0 s (14) | 3.3 d | 0.003 % |
+| 88 | 2 | 150 (139) | 54 | 4.0e8 | 33 s (37) | 11.6 d | 0.003 % |
+| 96 | 1 | 185 (151) | 64 | 7.2e9 | 13.7 min | 226 d | 0.004 % |
+
+The number of counters per lock is geometric with a long tail (one 80-bit lock in the parallel run below needed 776
+counters), so single locks vary by 10× around these means; the mean follows SPEC's 1.575·b. The order-counting rate
+is ~10–15 M BSGS steps/s per thread, i.e. the same as a rho step. **Conclusion: from the START level (54) up the
+search is below 1 % of the solve, from 60 bits below 0.25 %, from 72 bits below 0.02 %.** At 40–44 bits it is a
+noticeable fraction but only 15–20 ms.
+
+Job API, 4 search workers in parallel (`MinerClient`, wall clock incl. worker start, load 8.6–11 with forge running):
+64 bits 41–231 ms (4 locks); 80 bits 0.6 / 6.2 / 10.9 s (19 / 448 / 776 counters); 88 bits 5.8 / 20.7 s.
+
+Above 96 bits BSGS becomes slow (baby table capped at 32 MB per worker); SPEC 23 already notes that a kangaroo or SEA
+counter would be needed there. The order engine refuses p ≥ 2¹²⁸.
+
+### End-to-end in Node, all 12 threads (job API: search on 4 workers + rho on 12 wasm workers + `verifyLock`)
+
+| level | lock (serial) | wall clock | of which search | solve ops / expected | rate |
+|---|---|---|---|---|---|
+| 54 | 8000 / 8001 / 8002 | 1.22 / 0.93 / 1.15 s | 33 / 22 / 33 ms | 1.47 / 0.90 / 1.29 | 134–148 M ops/s |
+| 60 | 8000 / 8001 | 11.5 / 10.9 s | 33 / 58 ms | 1.53 / 1.41 | 133–137 M ops/s |
+| 64 | 8000 | 15.3 s | 56 ms | 0.44 | 123 M ops/s |
+
+(load 6.7–12.4, forge running alongside.) The original loaded table measured 92 s mean at 64 bits; the expected
+quiet-machine 64-bit mean is now ~30 s (3.8e9 / 126 M).
+
+### End-to-end in the browser (Chromium pane, WebGPU on Metal, demo page, `engine: 'auto'`)
+
+| lock | engine chosen | search | solve | notes |
+|---|---|---|---|---|
+| 48 bits | wasm (below `gpu.minBits`) | 14 counters, 0.04 s | 0.4 s | 11 wasm workers |
+| 62 bits | hybrid (cross-check passed) | 93 counters, 0.07 s | 3.9 s, 3.2e9 ops (2.1× expected) | ~860 M ops/s: GPU 65 536 walks + 11 wasm workers |
+| 70 bits | hybrid | not recorded | 33 s total, 1.6e10 ops (0.53× expected) | page **reloaded mid-solve** at 1.0e10 ops; resumed from IndexedDB (480 k DPs, 71 k walks) and finished; ~495 M ops/s with 5 s checkpoints |
+
+Every solution was re-verified by `verifyLock` before it was stored. Checkpointing a GPU job (all walks read back and
+~10⁵ new DPs serialised every few seconds on the page's thread) visibly costs GPU throughput; the library default is
+15 s. Hybrid mode (GPU + CPU workers) was previously untested; it is now covered in Node (stand-in GPU lane: solve,
+snapshot, resume) and was used for the two browser solves above.
+
+---
+
+# Original benchmark (rho engines, loaded machine)
+
 Everything here was produced by `node bench/bench.js` (raw data: `bench/results-node.json`),
 `bench/browser.html` (raw data: `bench/results-browser.json`) and `node tools/extrapolate.js`.
 Curves are throwaway prime-order CM test curves (`testdata/curves.json`); the speed of a
@@ -206,7 +282,8 @@ Status: works in Chromium/WebGPU on Apple Metal; bit-identical to the CPU engine
     ~2·10⁹ ops of collision-detection lag.
   - Start points: two scalar multiplications per walk took 2.4 s for 131 k walks; walks are now
     started on an arithmetic progression `W_0 + i·J` (one addition each).
-- **Next steps (C1):** run the GPU lane in a worker, overlap dispatch and readback
+- **Done in C1:** fallback to wasm when WebGPU is missing, refuses the field size or fails; a GPU-vs-wasm
+  cross-check on each lock before use; hybrid mode tested. **Still open:** run the GPU lane in a worker, overlap dispatch and readback
   (double-buffer), larger steps per dispatch, test on non-Apple GPUs (Windows D3D12, Android),
   fall back to wasm when `navigator.gpu` is missing.
 
@@ -218,5 +295,7 @@ npm test                         # correctness (≈20 s)
 node bench/bench.js rates        # ops/sec table
 node bench/bench.js solve        # solve-time series
 node tools/extrapolate.js        # extrapolated table from results-node.json + results-browser.json
+node bench/search.js             # curve-search overhead per level -> bench/results-search.json
+npm run demo                     # demo page: end-to-end jobs in the browser (WebGPU with ?gpuMinBits=56)
 node tools/serve.js              # then open http://localhost:8787/bench/browser.html (WebGPU)
 ```

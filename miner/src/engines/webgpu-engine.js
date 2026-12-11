@@ -280,6 +280,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 `;
 }
 
+export const MAX_GPU_LIMBS = 6;
+
+export class UnsupportedError extends Error {
+  constructor(msg) { super(msg); this.name = 'UnsupportedError'; }
+}
+
 export async function getGpuDevice() {
   if (typeof navigator === 'undefined' || !navigator.gpu) throw new Error('WebGPU not available');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
@@ -298,15 +304,26 @@ export class WebGpuEngine {
    * (cheap arithmetic-progression starts). The count must be a multiple of M.
    * opts: { device, M = 16, wg = 64, wasmModule }
    */
+  /**
+   * Known issue: at L = 8 (p > 192 bits) the cycle-escape path diverges from the CPU
+   * engines on Apple Metal (field arithmetic itself tests exact). Not needed for
+   * browser-sized locks, so the engine is limited to L <= 6 and dpBits <= 27.
+   * Returns null if the spec is supported, else the reason.
+   */
+  static unsupported(spec) {
+    if (!(spec.L >= 1 && spec.L <= MAX_GPU_LIMBS)) return `webgpu engine supports fields up to ${32 * MAX_GPU_LIMBS} bits (L <= ${MAX_GPU_LIMBS}), got L = ${spec.L}`;
+    if (spec.dpBits + 4 > 31) return 'webgpu engine supports dpBits <= 27';
+    return null;
+  }
+
   static async create(spec, walks, opts = {}) {
-    const device = opts.device ?? (await getGpuDevice());
+    // refuse unsupported sizes before touching the GPU, so callers can fall back cleanly
+    const why = WebGpuEngine.unsupported(spec);
+    if (why) throw new UnsupportedError(why);
     const count = typeof walks === 'number' ? walks : walks.length;
-    // Known issue: at L = 8 (p > 192 bits) the cycle-escape path diverges from the
-    // CPU engines on Apple Metal (field arithmetic itself tests exact). Not needed
-    // for browser-sized locks, so the prototype is limited to L <= 6.
-    if (spec.L > 6) throw new Error('webgpu engine prototype supports fields up to 192 bits');
     const M = opts.M ?? 16;
     if (count % M) throw new Error('walk count must be a multiple of M');
+    const device = opts.device ?? (await getGpuDevice());
     const helper = await WasmEngine.create(spec, { module: opts.wasmModule });
     const e = new WebGpuEngine(spec, device, helper, count / M, M, opts.wg ?? 64);
     await e.init(walks);
@@ -440,7 +457,7 @@ export class WebGpuEngine {
       }
       dps = dps.subarray(0, nd * 3 * L);
     }
-    if (total > this.cap) restarts.push(...(await this.scanStatus())); // overflow: find frozen walks directly
+    if (total > this.cap) for (const w of await this.scanStatus()) restarts.push(w); // overflow: find frozen walks directly
     for (const w of new Set(restarts)) this.restart(w);
     this.stats.dps += dps.length / (3 * L);
     return dps;
@@ -512,6 +529,41 @@ export class WebGpuEngine {
 
   destroy() {
     for (const b of [this.bufW, this.bufT, this.bufCnt, this.bufPrm, this.readCnt, this.bufOut, this.readOut]) b?.destroy();
+  }
+}
+
+/**
+ * The cross-check rule: before a GPU is trusted with a lock, run the same walks on the GPU
+ * and on the wasm engine for `steps` steps (low dpBits so the DP / forced-index path runs)
+ * and require identical DP sets and identical walk states. Returns {ok, detail}.
+ */
+export async function gpuCrossCheck(spec, { device, M = 16, NT = 64, steps = 96, chunk = 32, wasmModule } = {}) {
+  const why = WebGpuEngine.unsupported(spec);
+  if (why) return { ok: false, detail: why };
+  const s = { ...spec, dpBits: 3 };
+  const n = normalizeInstance(spec.instance).n;
+  const walks = Array.from({ length: NT * M }, () => ({ a: 1n + randBelow(n - 1n), b: 1n + randBelow(n - 1n) }));
+  let g;
+  try {
+    g = await WebGpuEngine.create(s, walks, { device, M, wasmModule });
+    const w = await WasmEngine.create(s, { module: wasmModule });
+    w.addWalks(walks);
+    const key = (d) => `${d.x},${d.a},${d.b}`;
+    const dg = new Set(), dw = new Set();
+    for (let i = 0; i < steps; i += chunk) {
+      for (const d of await g.run(chunk)) dg.add(key(d));
+      for (const d of w.run(chunk)) dw.add(key(d));
+    }
+    const same = dg.size === dw.size && [...dw].every((k) => dg.has(k));
+    const gw = await g.exportWalks(), ww = w.exportWalks();
+    let mism = 0;
+    for (let i = 0; i < ww.length; i++) if (gw[i].a !== ww[i].a || gw[i].b !== ww[i].b) mism++;
+    const ok = same && mism === 0 && dw.size > 0;
+    return { ok, detail: ok ? `identical: ${dw.size} DPs, ${ww.length} walks` : `mismatch: dps ${dg.size}/${dw.size} same=${same}, walks differing ${mism}` };
+  } catch (e) {
+    return { ok: false, detail: String(e.message ?? e) };
+  } finally {
+    g?.destroy();
   }
 }
 

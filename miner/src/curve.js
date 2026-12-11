@@ -3,8 +3,7 @@
 // This file is the source of truth for verification: every solution any engine
 // reports is re-checked here before it is returned.
 
-import { mod, modInv, modPow, toBig, bitLength, isProbablePrime, isqrt, toHex } from './bigint.js';
-import { keccak256, hexToBytes } from './keccak.js';
+import { mod, modInv, toBig, bitLength, isProbablePrime, isqrt, toHex } from './bigint.js';
 
 export class Curve {
   constructor({ p, a, b }) {
@@ -121,30 +120,5 @@ export function verifySolution(instIn, k) {
   return Q !== null && Q.x === inst.px && Q.y === inst.py;
 }
 
-/**
- * Lock point of a miner address, identical to Lock.sol lockOf():
- * x = keccak256(abi.encodePacked(address)) mod p, then x += 1 until x^3+ax+b is a square;
- * y = rhs^((p+1)/4) (no sign normalisation). Requires p = 3 mod 4.
- */
-export function lockOf(address, { p, a, b }) {
-  p = toBig(p); a = mod(toBig(a), p); b = mod(toBig(b), p);
-  if (p % 4n !== 3n) throw new Error('lockOf needs p = 3 mod 4');
-  const addr = hexToBytes(address);
-  if (addr.length !== 20) throw new Error('address must be 20 bytes');
-  const h = keccak256(addr);
-  let x = 0n;
-  for (const byte of h) x = (x << 8n) | BigInt(byte);
-  x %= p;
-  for (;;) {
-    const rhs = mod(x * x * x + a * x + b, p);
-    const y = modPow(rhs, (p + 1n) / 4n, p);
-    if ((y * y) % p === rhs) return { x, y };
-    x = (x + 1n) % p;
-  }
-}
-
-/** Build a solver instance for a miner address on a curve-table entry {p,a,b,gx,gy,n}. */
-export function instanceForAddress(curve, address) {
-  const P = lockOf(address, curve);
-  return normalizeInstance({ ...curve, px: P.x, py: P.y });
-}
+// The old fixed-curve lockOf()/instanceForAddress() were removed: locks are now derived per
+// SPEC section 5 by src/lock.js (deriveLock), which is checked against the SPEC 19.1 vectors.

@@ -1,0 +1,1138 @@
+{
+ "rates": {
+  "2": {
+   "bits": 64,
+   "oneThread": 16367289,
+   "allThreads": 126547034,
+   "threads": 12,
+   "load": 4.5
+  },
+  "3": {
+   "bits": 96,
+   "oneThread": 11901930,
+   "allThreads": 84884606,
+   "threads": 12,
+   "load": 5.3
+  }
+ },
+ "search": {
+  "40": {
+   "level": 40,
+   "locks": 12,
+   "meanTried": 64.4,
+   "expectedTried": 63,
+   "meanCounted": 23,
+   "meanOps": 37461,
+   "meanMs": 14.4,
+   "maxMs": 54.1,
+   "solveOps": 869293,
+   "solveSeconds1": 0.05,
+   "solveSecondsAll": 0.01,
+   "load": 5.3,
+   "rows": [
+    {
+     "counter": 223,
+     "tried": 224,
+     "counted": 84,
+     "ops": 139776,
+     "ms": 54.1
+    },
+    {
+     "counter": 66,
+     "tried": 67,
+     "counted": 21,
+     "ops": 29696,
+     "ms": 13
+    },
+    {
+     "counter": 52,
+     "tried": 53,
+     "counted": 18,
+     "ops": 29184,
+     "ms": 11.3
+    },
+    {
+     "counter": 53,
+     "tried": 54,
+     "counted": 20,
+     "ops": 33280,
+     "ms": 12.4
+    },
+    {
+     "counter": 3,
+     "tried": 4,
+     "counted": 1,
+     "ops": 1536,
+     "ms": 0.8
+    },
+    {
+     "counter": 2,
+     "tried": 3,
+     "counted": 1,
+     "ops": 1536,
+     "ms": 0.8
+    },
+    {
+     "counter": 35,
+     "tried": 36,
+     "counted": 13,
+     "ops": 21504,
+     "ms": 8.1
+    },
+    {
+     "counter": 107,
+     "tried": 108,
+     "counted": 41,
+     "ops": 64512,
+     "ms": 24.7
+    },
+    {
+     "counter": 66,
+     "tried": 67,
+     "counted": 22,
+     "ops": 33792,
+     "ms": 13.4
+    },
+    {
+     "counter": 123,
+     "tried": 124,
+     "counted": 42,
+     "ops": 73216,
+     "ms": 26
+    },
+    {
+     "counter": 28,
+     "tried": 29,
+     "counted": 12,
+     "ops": 18944,
+     "ms": 7.3
+    },
+    {
+     "counter": 3,
+     "tried": 4,
+     "counted": 1,
+     "ops": 2560,
+     "ms": 0.9
+    }
+   ],
+   "searchOverSolve1": 0.288
+  },
+  "44": {
+   "level": 44,
+   "locks": 12,
+   "meanTried": 76.6,
+   "expectedTried": 69,
+   "meanCounted": 25.3,
+   "meanOps": 87979,
+   "meanMs": 17.9,
+   "maxMs": 34.3,
+   "solveOps": 3569284,
+   "solveSeconds1": 0.22,
+   "solveSecondsAll": 0.03,
+   "load": 5.3,
+   "rows": [
+    {
+     "counter": 45,
+     "tried": 46,
+     "counted": 13,
+     "ops": 43008,
+     "ms": 9.3
+    },
+    {
+     "counter": 88,
+     "tried": 89,
+     "counted": 26,
+     "ops": 95232,
+     "ms": 18.8
+    },
+    {
+     "counter": 154,
+     "tried": 155,
+     "counted": 45,
+     "ops": 161792,
+     "ms": 32.1
+    },
+    {
+     "counter": 76,
+     "tried": 77,
+     "counted": 31,
+     "ops": 100864,
+     "ms": 20.9
+    },
+    {
+     "counter": 172,
+     "tried": 173,
+     "counted": 48,
+     "ops": 164352,
+     "ms": 34.3
+    },
+    {
+     "counter": 65,
+     "tried": 66,
+     "counted": 23,
+     "ops": 76800,
+     "ms": 15.9
+    },
+    {
+     "counter": 107,
+     "tried": 108,
+     "counted": 38,
+     "ops": 126976,
+     "ms": 26.2
+    },
+    {
+     "counter": 68,
+     "tried": 69,
+     "counted": 31,
+     "ops": 106496,
+     "ms": 21.8
+    },
+    {
+     "counter": 7,
+     "tried": 8,
+     "counted": 5,
+     "ops": 19456,
+     "ms": 3.6
+    },
+    {
+     "counter": 19,
+     "tried": 20,
+     "counted": 12,
+     "ops": 50176,
+     "ms": 8.5
+    },
+    {
+     "counter": 1,
+     "tried": 2,
+     "counted": 1,
+     "ops": 4096,
+     "ms": 0.9
+    },
+    {
+     "counter": 105,
+     "tried": 106,
+     "counted": 31,
+     "ops": 106496,
+     "ms": 22
+    }
+   ],
+   "searchOverSolve1": 0.0814
+  },
+  "48": {
+   "level": 48,
+   "locks": 12,
+   "meanTried": 64.5,
+   "expectedTried": 76,
+   "meanCounted": 22.5,
+   "meanOps": 161536,
+   "meanMs": 20.5,
+   "maxMs": 67,
+   "solveOps": 13922067,
+   "solveSeconds1": 0.85,
+   "solveSecondsAll": 0.11,
+   "load": 5.3,
+   "rows": [
+    {
+     "counter": 217,
+     "tried": 218,
+     "counted": 74,
+     "ops": 529408,
+     "ms": 67
+    },
+    {
+     "counter": 35,
+     "tried": 36,
+     "counted": 16,
+     "ops": 122368,
+     "ms": 14.9
+    },
+    {
+     "counter": 33,
+     "tried": 34,
+     "counted": 13,
+     "ops": 103424,
+     "ms": 12.3
+    },
+    {
+     "counter": 34,
+     "tried": 35,
+     "counted": 13,
+     "ops": 107520,
+     "ms": 12.6
+    },
+    {
+     "counter": 90,
+     "tried": 91,
+     "counted": 32,
+     "ops": 221696,
+     "ms": 28.6
+    },
+    {
+     "counter": 94,
+     "tried": 95,
+     "counted": 31,
+     "ops": 201728,
+     "ms": 27.1
+    },
+    {
+     "counter": 12,
+     "tried": 13,
+     "counted": 7,
+     "ops": 60416,
+     "ms": 6.8
+    },
+    {
+     "counter": 44,
+     "tried": 45,
+     "counted": 10,
+     "ops": 76288,
+     "ms": 9.8
+    },
+    {
+     "counter": 34,
+     "tried": 35,
+     "counted": 14,
+     "ops": 88064,
+     "ms": 12
+    },
+    {
+     "counter": 41,
+     "tried": 42,
+     "counted": 20,
+     "ops": 135680,
+     "ms": 17.3
+    },
+    {
+     "counter": 52,
+     "tried": 53,
+     "counted": 18,
+     "ops": 139264,
+     "ms": 16.9
+    },
+    {
+     "counter": 76,
+     "tried": 77,
+     "counted": 22,
+     "ops": 152576,
+     "ms": 20.1
+    }
+   ],
+   "searchOverSolve1": 0.0241
+  },
+  "52": {
+   "level": 52,
+   "locks": 12,
+   "meanTried": 78.3,
+   "expectedTried": 82,
+   "meanCounted": 26.8,
+   "meanOps": 361749,
+   "meanMs": 32.7,
+   "maxMs": 103.5,
+   "solveOps": 46681752,
+   "solveSeconds1": 2.85,
+   "solveSecondsAll": 0.37,
+   "load": 5.3,
+   "rows": [
+    {
+     "counter": 68,
+     "tried": 69,
+     "counted": 24,
+     "ops": 330240,
+     "ms": 29.5
+    },
+    {
+     "counter": 98,
+     "tried": 99,
+     "counted": 27,
+     "ops": 369920,
+     "ms": 33.8
+    },
+    {
+     "counter": 224,
+     "tried": 225,
+     "counted": 75,
+     "ops": 1029376,
+     "ms": 92
+    },
+    {
+     "counter": 88,
+     "tried": 89,
+     "counted": 32,
+     "ops": 417280,
+     "ms": 38.3
+    },
+    {
+     "counter": 1,
+     "tried": 2,
+     "counted": 1,
+     "ops": 13568,
+     "ms": 1.4
+    },
+    {
+     "counter": 243,
+     "tried": 244,
+     "counted": 85,
+     "ops": 1161984,
+     "ms": 103.5
+    },
+    {
+     "counter": 3,
+     "tried": 4,
+     "counted": 3,
+     "ops": 34560,
+     "ms": 3.4
+    },
+    {
+     "counter": 11,
+     "tried": 12,
+     "counted": 3,
+     "ops": 48896,
+     "ms": 4.4
+    },
+    {
+     "counter": 6,
+     "tried": 7,
+     "counted": 1,
+     "ops": 16128,
+     "ms": 1.8
+    },
+    {
+     "counter": 37,
+     "tried": 38,
+     "counted": 23,
+     "ops": 301312,
+     "ms": 27.9
+    },
+    {
+     "counter": 88,
+     "tried": 89,
+     "counted": 30,
+     "ops": 390144,
+     "ms": 35.9
+    },
+    {
+     "counter": 60,
+     "tried": 61,
+     "counted": 17,
+     "ops": 227584,
+     "ms": 21
+    }
+   ],
+   "searchOverSolve1": 0.0115
+  },
+  "54": {
+   "level": 54,
+   "locks": 12,
+   "meanTried": 99,
+   "expectedTried": 85,
+   "meanCounted": 33.1,
+   "meanOps": 637205,
+   "meanMs": 47.6,
+   "maxMs": 121.5,
+   "solveOps": 95601226,
+   "solveSeconds1": 5.84,
+   "solveSecondsAll": 0.76,
+   "load": 5,
+   "rows": [
+    {
+     "counter": 97,
+     "tried": 98,
+     "counted": 37,
+     "ops": 759552,
+     "ms": 55
+    },
+    {
+     "counter": 262,
+     "tried": 263,
+     "counted": 84,
+     "ops": 1643520,
+     "ms": 121.5
+    },
+    {
+     "counter": 153,
+     "tried": 154,
+     "counted": 51,
+     "ops": 1015040,
+     "ms": 74.7
+    },
+    {
+     "counter": 34,
+     "tried": 35,
+     "counted": 12,
+     "ops": 207360,
+     "ms": 16.3
+    },
+    {
+     "counter": 29,
+     "tried": 30,
+     "counted": 15,
+     "ops": 276224,
+     "ms": 20.7
+    },
+    {
+     "counter": 125,
+     "tried": 126,
+     "counted": 40,
+     "ops": 786432,
+     "ms": 58.2
+    },
+    {
+     "counter": 1,
+     "tried": 2,
+     "counted": 2,
+     "ops": 40960,
+     "ms": 3
+    },
+    {
+     "counter": 37,
+     "tried": 38,
+     "counted": 12,
+     "ops": 244224,
+     "ms": 18
+    },
+    {
+     "counter": 55,
+     "tried": 56,
+     "counted": 18,
+     "ops": 340992,
+     "ms": 25.7
+    },
+    {
+     "counter": 40,
+     "tried": 41,
+     "counted": 14,
+     "ops": 263680,
+     "ms": 20.2
+    },
+    {
+     "counter": 181,
+     "tried": 182,
+     "counted": 63,
+     "ops": 1124096,
+     "ms": 86.8
+    },
+    {
+     "counter": 162,
+     "tried": 163,
+     "counted": 49,
+     "ops": 944384,
+     "ms": 70.7
+    }
+   ],
+   "searchOverSolve1": 0.00815
+  },
+  "56": {
+   "level": 56,
+   "locks": 12,
+   "meanTried": 54.2,
+   "expectedTried": 88,
+   "meanCounted": 17.3,
+   "meanOps": 425173,
+   "meanMs": 30.6,
+   "maxMs": 94.6,
+   "solveOps": 168927588,
+   "solveSeconds1": 10.32,
+   "solveSecondsAll": 1.33,
+   "load": 5,
+   "rows": [
+    {
+     "counter": 11,
+     "tried": 12,
+     "counted": 5,
+     "ops": 114688,
+     "ms": 8.5
+    },
+    {
+     "counter": 93,
+     "tried": 94,
+     "counted": 25,
+     "ops": 657920,
+     "ms": 46.4
+    },
+    {
+     "counter": 5,
+     "tried": 6,
+     "counted": 1,
+     "ops": 36352,
+     "ms": 2.6
+    },
+    {
+     "counter": 18,
+     "tried": 19,
+     "counted": 8,
+     "ops": 172032,
+     "ms": 12.9
+    },
+    {
+     "counter": 167,
+     "tried": 168,
+     "counted": 49,
+     "ops": 1138176,
+     "ms": 82.9
+    },
+    {
+     "counter": 4,
+     "tried": 5,
+     "counted": 1,
+     "ops": 22528,
+     "ms": 1.9
+    },
+    {
+     "counter": 106,
+     "tried": 107,
+     "counted": 24,
+     "ops": 641024,
+     "ms": 45.8
+    },
+    {
+     "counter": 37,
+     "tried": 38,
+     "counted": 16,
+     "ops": 395776,
+     "ms": 27.9
+    },
+    {
+     "counter": 36,
+     "tried": 37,
+     "counted": 12,
+     "ops": 311808,
+     "ms": 22
+    },
+    {
+     "counter": 1,
+     "tried": 2,
+     "counted": 1,
+     "ops": 16896,
+     "ms": 1.6
+    },
+    {
+     "counter": 132,
+     "tried": 133,
+     "counted": 55,
+     "ops": 1342464,
+     "ms": 94.6
+    },
+    {
+     "counter": 28,
+     "tried": 29,
+     "counted": 11,
+     "ops": 252416,
+     "ms": 19.9
+    }
+   ],
+   "searchOverSolve1": 0.00297
+  },
+  "60": {
+   "level": 60,
+   "locks": 12,
+   "meanTried": 107.7,
+   "expectedTried": 95,
+   "meanCounted": 35.6,
+   "meanOps": 2178048,
+   "meanMs": 128.3,
+   "maxMs": 352.6,
+   "solveOps": 937512918,
+   "solveSeconds1": 57.28,
+   "solveSecondsAll": 7.41,
+   "load": 5,
+   "rows": [
+    {
+     "counter": 15,
+     "tried": 16,
+     "counted": 6,
+     "ops": 336384,
+     "ms": 20.2
+    },
+    {
+     "counter": 243,
+     "tried": 244,
+     "counted": 84,
+     "ops": 5121536,
+     "ms": 298.1
+    },
+    {
+     "counter": 33,
+     "tried": 34,
+     "counted": 12,
+     "ops": 689664,
+     "ms": 40.5
+    },
+    {
+     "counter": 95,
+     "tried": 96,
+     "counted": 27,
+     "ops": 1815552,
+     "ms": 104.7
+    },
+    {
+     "counter": 72,
+     "tried": 73,
+     "counted": 24,
+     "ops": 1406464,
+     "ms": 83.5
+    },
+    {
+     "counter": 57,
+     "tried": 58,
+     "counted": 18,
+     "ops": 1013248,
+     "ms": 59.8
+    },
+    {
+     "counter": 97,
+     "tried": 98,
+     "counted": 29,
+     "ops": 1765888,
+     "ms": 102.8
+    },
+    {
+     "counter": 266,
+     "tried": 267,
+     "counted": 85,
+     "ops": 5113856,
+     "ms": 298.4
+    },
+    {
+     "counter": 29,
+     "tried": 30,
+     "counted": 11,
+     "ops": 669184,
+     "ms": 41.7
+    },
+    {
+     "counter": 60,
+     "tried": 61,
+     "counted": 17,
+     "ops": 996352,
+     "ms": 60.5
+    },
+    {
+     "counter": 240,
+     "tried": 241,
+     "counted": 93,
+     "ops": 5934592,
+     "ms": 352.6
+    },
+    {
+     "counter": 73,
+     "tried": 74,
+     "counted": 21,
+     "ops": 1273856,
+     "ms": 77.4
+    }
+   ],
+   "searchOverSolve1": 0.00224
+  },
+  "64": {
+   "level": 64,
+   "locks": 12,
+   "meanTried": 76.2,
+   "expectedTried": 101,
+   "meanCounted": 29.5,
+   "meanOps": 3495253,
+   "meanMs": 225,
+   "maxMs": 457,
+   "solveOps": 3763540887,
+   "solveSeconds1": 229.94,
+   "solveSecondsAll": 29.74,
+   "load": 4.8,
+   "rows": [
+    {
+     "counter": 31,
+     "tried": 32,
+     "counted": 14,
+     "ops": 1714688,
+     "ms": 111.9
+    },
+    {
+     "counter": 144,
+     "tried": 145,
+     "counted": 53,
+     "ops": 6118656,
+     "ms": 392.7
+    },
+    {
+     "counter": 45,
+     "tried": 46,
+     "counted": 19,
+     "ops": 2359552,
+     "ms": 151
+    },
+    {
+     "counter": 50,
+     "tried": 51,
+     "counted": 19,
+     "ops": 2192640,
+     "ms": 140.1
+    },
+    {
+     "counter": 109,
+     "tried": 110,
+     "counted": 42,
+     "ops": 4854784,
+     "ms": 311.9
+    },
+    {
+     "counter": 86,
+     "tried": 87,
+     "counted": 30,
+     "ops": 3889664,
+     "ms": 248.3
+    },
+    {
+     "counter": 123,
+     "tried": 124,
+     "counted": 51,
+     "ops": 5850368,
+     "ms": 379.7
+    },
+    {
+     "counter": 5,
+     "tried": 6,
+     "counted": 3,
+     "ops": 392960,
+     "ms": 25.8
+    },
+    {
+     "counter": 18,
+     "tried": 19,
+     "counted": 13,
+     "ops": 1639168,
+     "ms": 104
+    },
+    {
+     "counter": 23,
+     "tried": 24,
+     "counted": 10,
+     "ops": 1158656,
+     "ms": 74.5
+    },
+    {
+     "counter": 160,
+     "tried": 161,
+     "counted": 61,
+     "ops": 7132928,
+     "ms": 457
+    },
+    {
+     "counter": 108,
+     "tried": 109,
+     "counted": 39,
+     "ops": 4638976,
+     "ms": 303.4
+    }
+   ],
+   "searchOverSolve1": 0.000979
+  },
+  "68": {
+   "level": 68,
+   "locks": 6,
+   "meanTried": 142.8,
+   "expectedTried": 107,
+   "meanCounted": 50.3,
+   "meanOps": 11794517,
+   "meanMs": 873.9,
+   "maxMs": 2409.6,
+   "solveOps": 14116005078,
+   "solveSeconds1": 1186.03,
+   "solveSecondsAll": 166.3,
+   "load": 4.6,
+   "rows": [
+    {
+     "counter": 14,
+     "tried": 15,
+     "counted": 6,
+     "ops": 1440256,
+     "ms": 112.6
+    },
+    {
+     "counter": 175,
+     "tried": 176,
+     "counted": 57,
+     "ops": 13522176,
+     "ms": 1019.9
+    },
+    {
+     "counter": 393,
+     "tried": 394,
+     "counted": 141,
+     "ops": 32537344,
+     "ms": 2409.6
+    },
+    {
+     "counter": 173,
+     "tried": 174,
+     "counted": 61,
+     "ops": 15078656,
+     "ms": 1101.2
+    },
+    {
+     "counter": 56,
+     "tried": 57,
+     "counted": 23,
+     "ops": 4813568,
+     "ms": 353
+    },
+    {
+     "counter": 40,
+     "tried": 41,
+     "counted": 14,
+     "ops": 3375104,
+     "ms": 246.9
+    }
+   ],
+   "searchOverSolve1": 0.000737
+  },
+  "72": {
+   "level": 72,
+   "locks": 6,
+   "meanTried": 51.8,
+   "expectedTried": 113,
+   "meanCounted": 18.8,
+   "meanOps": 7946581,
+   "meanMs": 538.6,
+   "maxMs": 1395.4,
+   "solveOps": 47569013059,
+   "solveSeconds1": 3996.75,
+   "solveSecondsAll": 560.4,
+   "load": 4.6,
+   "rows": [
+    {
+     "counter": 4,
+     "tried": 5,
+     "counted": 3,
+     "ops": 1263104,
+     "ms": 86.6
+    },
+    {
+     "counter": 6,
+     "tried": 7,
+     "counted": 4,
+     "ops": 1699328,
+     "ms": 115.6
+    },
+    {
+     "counter": 133,
+     "tried": 134,
+     "counted": 48,
+     "ops": 20609536,
+     "ms": 1395.4
+    },
+    {
+     "counter": 96,
+     "tried": 97,
+     "counted": 29,
+     "ops": 11810816,
+     "ms": 800.2
+    },
+    {
+     "counter": 9,
+     "tried": 10,
+     "counted": 3,
+     "ops": 1712640,
+     "ms": 116.8
+    },
+    {
+     "counter": 57,
+     "tried": 58,
+     "counted": 26,
+     "ops": 10584064,
+     "ms": 717
+    }
+   ],
+   "searchOverSolve1": 0.000135
+  },
+  "76": {
+   "level": 76,
+   "locks": 6,
+   "meanTried": 47.7,
+   "expectedTried": 120,
+   "meanCounted": 14.5,
+   "meanOps": 14722475,
+   "meanMs": 1012.8,
+   "maxMs": 1922.5,
+   "solveOps": 241149058740,
+   "solveSeconds1": 20261.34,
+   "solveSecondsAll": 2840.9,
+   "load": 4.3,
+   "rows": [
+    {
+     "counter": 15,
+     "tried": 16,
+     "counted": 4,
+     "ops": 3684864,
+     "ms": 254.9
+    },
+    {
+     "counter": 69,
+     "tried": 70,
+     "counted": 28,
+     "ops": 28185600,
+     "ms": 1922.5
+    },
+    {
+     "counter": 46,
+     "tried": 47,
+     "counted": 14,
+     "ops": 15293440,
+     "ms": 1057.2
+    },
+    {
+     "counter": 58,
+     "tried": 59,
+     "counted": 13,
+     "ops": 13421056,
+     "ms": 927.8
+    },
+    {
+     "counter": 44,
+     "tried": 45,
+     "counted": 15,
+     "ops": 14991872,
+     "ms": 1030.8
+    },
+    {
+     "counter": 48,
+     "tried": 49,
+     "counted": 13,
+     "ops": 12758016,
+     "ms": 883.8
+    }
+   ],
+   "searchOverSolve1": 0.00005
+  },
+  "80": {
+   "level": 80,
+   "locks": 3,
+   "meanTried": 139,
+   "expectedTried": 126,
+   "meanCounted": 41,
+   "meanOps": 66045867,
+   "meanMs": 4406.6,
+   "maxMs": 7063.5,
+   "solveOps": 723846229254,
+   "solveSeconds1": 60817.55,
+   "solveSecondsAll": 8527.41,
+   "load": 4,
+   "rows": [
+    {
+     "counter": 65,
+     "tried": 66,
+     "counted": 18,
+     "ops": 33143296,
+     "ms": 2204.1
+    },
+    {
+     "counter": 200,
+     "tried": 201,
+     "counted": 68,
+     "ops": 105367040,
+     "ms": 7063.5
+    },
+    {
+     "counter": 149,
+     "tried": 150,
+     "counted": 37,
+     "ops": 59627264,
+     "ms": 3952.3
+    }
+   ],
+   "searchOverSolve1": 0.0000725
+  },
+  "84": {
+   "level": 84,
+   "locks": 3,
+   "meanTried": 91.7,
+   "expectedTried": 132,
+   "meanCounted": 32.3,
+   "meanOps": 111711829,
+   "meanMs": 8015.3,
+   "maxMs": 14125.3,
+   "solveOps": 3363884670141,
+   "solveSeconds1": 282633.55,
+   "solveSecondsAll": 39628.91,
+   "load": 3.9,
+   "rows": [
+    {
+     "counter": 16,
+     "tried": 17,
+     "counted": 7,
+     "ops": 25088256,
+     "ms": 1772.2
+    },
+    {
+     "counter": 87,
+     "tried": 88,
+     "counted": 34,
+     "ops": 116362752,
+     "ms": 8148.4
+    },
+    {
+     "counter": 169,
+     "tried": 170,
+     "counted": 56,
+     "ops": 193684480,
+     "ms": 14125.3
+    }
+   ],
+   "searchOverSolve1": 0.0000284
+  },
+  "88": {
+   "level": 88,
+   "locks": 2,
+   "meanTried": 149.5,
+   "expectedTried": 139,
+   "meanCounted": 53.5,
+   "meanOps": 402467072,
+   "meanMs": 33397.2,
+   "maxMs": 37231.7,
+   "solveOps": 11906328170754,
+   "solveSeconds1": 1000369.53,
+   "solveSecondsAll": 140264.87,
+   "load": 3.9,
+   "rows": [
+    {
+     "counter": 140,
+     "tried": 141,
+     "counted": 49,
+     "ops": 385646080,
+     "ms": 29562.7
+    },
+    {
+     "counter": 157,
+     "tried": 158,
+     "counted": 58,
+     "ops": 419288064,
+     "ms": 37231.7
+    }
+   ],
+   "searchOverSolve1": 0.0000334
+  },
+  "96": {
+   "level": 96,
+   "locks": 1,
+   "meanTried": 185,
+   "expectedTried": 151,
+   "meanCounted": 64,
+   "meanOps": 7241803264,
+   "meanMs": 821679.5,
+   "maxMs": 821679.5,
+   "solveOps": 232548738804079,
+   "solveSeconds1": 19538741.94,
+   "solveSecondsAll": 2739586.71,
+   "load": 6.3,
+   "rows": [
+    {
+     "counter": 184,
+     "tried": 185,
+     "counted": 64,
+     "ops": 7241803264,
+     "ms": 821679.5
+    }
+   ],
+   "searchOverSolve1": 0.0000421
+  }
+ },
+ "machine": "Apple M6, 12 threads, node v24.11.1",
+ "date": "2026-12-11T07:01:06.041Z"
+}

@@ -6,28 +6,28 @@ import { normalizeInstance, instanceToJSON, verifySolution } from './curve.js';
 import { randBelow, toBig, toHex } from './bigint.js';
 import { makeSpec, expectedWork, chooseDpBits } from './spec.js';
 import { Collector } from './collector.js';
+import { nodeImport, hardwareThreads } from './env.js';
 
 export const STATE_FORMAT = 'pq-rho-state';
 export const STATE_VERSION = 1;
 
 const isBrowser = typeof window !== 'undefined' || typeof WorkerGlobalScope !== 'undefined';
 
-export function defaultThreads() {
-  if (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) return navigator.hardwareConcurrency;
-  return 4;
-}
+export const defaultThreads = hardwareThreads;
 
-async function defaultWorkerFactory() {
+/** Creates one worker running src/worker.js (browser module Worker or Node worker_threads). */
+export async function defaultWorkerFactory() {
   if (isBrowser) {
     const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
     return { post: (m) => w.postMessage(m), onMessage: (cb) => { w.onmessage = (e) => cb(e.data); }, terminate: () => w.terminate() };
   }
-  const { Worker: NodeWorker } = await import('node:worker_threads');
+  const { Worker: NodeWorker } = await nodeImport('node:worker_threads');
   const w = new NodeWorker(new URL('./worker.js', import.meta.url));
   return { post: (m) => w.postMessage(m), onMessage: (cb) => w.on('message', cb), terminate: () => w.terminate() };
 }
 
-class WorkerLane {
+/** Promise wrapper around one worker. */
+export class WorkerLane {
   constructor(w) {
     this.w = w;
     this.pending = new Map();
@@ -49,7 +49,11 @@ class WorkerLane {
   init(engine, spec, walks, extra) { return this.call({ type: 'init', engine, spec, walks, ...extra }); }
   run(steps) { return this.call({ type: 'run', steps }); }
   exportWalks() { return this.call({ type: 'export' }).then((r) => r.walks); }
-  terminate() { this.w.terminate(); }
+  terminate() {
+    this.w.terminate();
+    for (const p of this.pending.values()) p.reject(new Error('worker terminated'));
+    this.pending.clear();
+  }
 }
 
 /** Lane around an engine that lives in this thread (WebGPU). */
@@ -120,34 +124,53 @@ export class Miner {
       const k = this.collector.load(st.dps ?? []);
       if (k !== null) return this.finish(k);
     }
-    const plan = this.laneWalkCounts();
-    const totalWalks = plan.reduce((s, l) => s + l.walks, 0);
-    // The host can absorb a few tens of thousands of DPs per second; a GPU doing
-    // ~5e8 ops/s therefore needs dpBits >= 14 whatever the instance size.
-    const hasGpu = plan.some((l) => l.kind === 'webgpu');
-    let dpBits = st?.dpBits ?? o.dpBits;
-    if (dpBits === undefined) dpBits = Math.max(chooseDpBits(this.inst.n, totalWalks), hasGpu ? (o.minGpuDpBits ?? 14) : 0);
-    const spec = makeSpec(this.inst, { walks: totalWalks, dpBits });
-    this.spec = spec;
+    let plan = this.laneWalkCounts();
     const saved = (st?.walks ?? []).map(([a, b]) => ({ a: toBig(a), b: toBig(b) }));
     const take = (cnt) => Array.from({ length: cnt }, () => saved.pop() ?? this.randomWalk());
+    const chooseBits = (pl) => {
+      const total = pl.reduce((s, l) => s + l.walks, 0);
+      // The host can absorb a few tens of thousands of DPs per second; a GPU doing
+      // ~5e8 ops/s therefore needs dpBits >= 14 whatever the instance size.
+      const hasGpu = pl.some((l) => l.kind === 'webgpu');
+      return st?.dpBits ?? o.dpBits ?? Math.max(chooseDpBits(this.inst.n, total), hasGpu ? (o.minGpuDpBits ?? 14) : 0);
+    };
+    let spec = makeSpec(this.inst, { dpBits: chooseBits(plan) });
 
-    this.lanes = await Promise.all(plan.map(async (l) => {
-      if (l.kind === 'webgpu') {
+    // GPU lane first: if it cannot be created (no WebGPU, unsupported field size, shader
+    // failure) fall back to wasm workers, re-choosing dpBits for the CPU-only plan.
+    let gpuLane = null;
+    const gpuPlan = plan.find((l) => l.kind === 'webgpu');
+    if (gpuPlan) {
+      try {
         if (!o.createGpuEngine) throw new Error('createGpuEngine option is required for webgpu');
         // fresh GPU walks use cheap progression starts; saved ones are restored exactly
-        const walks = saved.length >= l.walks ? take(l.walks) : l.walks;
-        const eng = await o.createGpuEngine(spec, walks);
-        const lane = new LocalLane(eng);
-        lane.walks = l.walks;
-        return lane;
+        const walks = saved.length >= gpuPlan.walks ? take(gpuPlan.walks) : gpuPlan.walks;
+        gpuLane = new LocalLane(await o.createGpuEngine(spec, walks));
+        gpuLane.walks = gpuPlan.walks;
+      } catch (e) {
+        if (o.gpuFallback === false) throw e;
+        this.fallback = String(e?.message ?? e);
+        o.onFallback?.(this.fallback);
+        const threads = o.threads ?? defaultThreads();
+        const per = o.walksPerThread ?? 512;
+        const cpu = plan.filter((l) => l.kind !== 'webgpu');
+        while (cpu.length < threads) cpu.push({ kind: 'wasm', walks: per });
+        plan = cpu;
+        spec = makeSpec(this.inst, { dpBits: chooseBits(plan) });
       }
+    }
+    this.spec = spec;
+    const totalWalks = plan.reduce((s, l) => s + l.walks, 0);
+
+    const cpuLanes = await Promise.all(plan.filter((l) => l.kind !== 'webgpu').map(async (l) => {
       const walks = take(l.walks);
       const lane = new WorkerLane(await (o.createWorker ?? defaultWorkerFactory)());
       await lane.init(l.kind, spec, walks, o.wasmModule instanceof WebAssembly.Module ? { wasmModule: o.wasmModule } : {});
       lane.walks = walks.length;
       return lane;
     }));
+    this.lanes = gpuLane ? [gpuLane, ...cpuLanes] : cpuLanes;
+    if (this.killed) { this.destroy(); return { status: 'stopped' }; }
 
     const expected = expectedWork(this.inst.n);
     const t0 = performance.now();
@@ -166,7 +189,13 @@ export class Miner {
     const loop = async (lane) => {
       let steps = 4;
       while (!this.stopped && solvedK === null) {
-        const r = await lane.run(steps);
+        let r;
+        try {
+          r = await lane.run(steps);
+        } catch (e) {
+          if (this.killed) return;
+          throw e;
+        }
         const ops = steps * lane.walks;
         this.ops += ops;
         lane.rate = (ops / Math.max(r.ms, 0.01)) * 1000;
@@ -196,8 +225,23 @@ export class Miner {
     this.stopped = true;
   }
 
-  /** JSON-able state. Call while running or after stop(), before destroy(). */
-  async snapshot() {
+  /** Terminate at once without saving (simulates a closed tab); solve() resolves {status:'stopped'}. */
+  kill() {
+    this.killed = true;
+    this.stopped = true;
+    this.destroy();
+  }
+
+  /** Engines actually running: e.g. ['webgpu', 'wasm', 'wasm'] (after any fallback). */
+  get laneKinds() {
+    return this.lanes.map((l) => (l instanceof LocalLane ? 'webgpu' : 'cpu'));
+  }
+
+  /**
+   * JSON-able state. Call while running or after stop(), before destroy().
+   * opts.dpsFrom: only DPs with index >= dpsFrom (append-only persistence); dpCount is the total.
+   */
+  async snapshot({ dpsFrom = 0 } = {}) {
     const walks = [];
     for (const lane of this.lanes) for (const w of await lane.exportWalks()) walks.push([toHex(w.a), toHex(w.b)]);
     return {
@@ -207,7 +251,8 @@ export class Miner {
       dpBits: this.spec?.dpBits ?? this.opts.state?.dpBits,
       ops: this.ops,
       elapsedMs: this.elapsedMs,
-      dps: this.collector.serialize(),
+      dpCount: this.collector.size,
+      dps: this.collector.serialize(dpsFrom),
       walks,
     };
   }

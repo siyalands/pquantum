@@ -111,11 +111,11 @@ export class Collector {
   }
 
   /** JSON-able: array of "x,a,b" hex strings (no 0x). */
-  serialize() {
-    const out = new Array(this.count);
-    for (let i = 0; i < this.count; i++) {
+  serialize(from = 0) {
+    const out = new Array(Math.max(0, this.count - from));
+    for (let i = from; i < this.count; i++) {
       const r = this.record(i);
-      out[i] = r.x.toString(16) + ',' + r.a.toString(16) + ',' + r.b.toString(16);
+      out[i - from] = r.x.toString(16) + ',' + r.a.toString(16) + ',' + r.b.toString(16);
     }
     return out;
   }

@@ -3,6 +3,7 @@
 
 import { toLimbs, fromLimbs, toBig } from '../bigint.js';
 import { normalizeInstance } from '../curve.js';
+import { nodeImport } from '../env.js';
 
 let cachedModule = null;
 
@@ -14,7 +15,7 @@ export async function loadWasmModule(source) {
   let bytes;
   if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) bytes = source;
   else if (typeof process !== 'undefined' && process.versions?.node && (source instanceof URL || typeof source === 'string') && String(source).startsWith('file:')) {
-    const { readFile } = await import('node:fs/promises');
+    const { readFile } = await nodeImport('node:fs/promises');
     bytes = await readFile(source);
   } else {
     const res = source instanceof Response ? source : await fetch(source);

@@ -1,0 +1,67 @@
+SPEC points the miner had to interpret (docs/SPEC.md, draft 1, 2026-12-11)
+==========================================================================
+Each point: section, what is ambiguous or questionable for the miner, what the miner does (the
+most conservative reading). None of them changes a value in sim/results/lock_vectors.json; the
+miner reproduces every vector.
+
+1. Section 6.3 / 18.2 - which primality test decides "prime order".
+   SPEC: keep the first counter whose order "is prime"; the contract decides with 16 hash-derived
+   Miller-Rabin bases. A composite that fooled those bases would be accepted on chain but would
+   not give a cyclic group of order n, and rho could then fail.
+   Miner: requires BOTH the contract's isPrime (bit-exact, so the contract never rejects what the
+   miner submits) AND an independent strong test (13 fixed + 24 random bases). Same counters as
+   the vectors (no vector curve is a pseudoprime case).
+
+2. Section 18.3 - "Persist progress per lock, keyed by root".
+   The root depends on the counter, which is unknown until the curve search ends, and the search
+   itself needs saving. Miner: jobs are keyed by (chainId, collection, miner, level, serial); the
+   distinguished-point chunks are keyed by root once the counter is fixed. Equivalent once solving.
+
+3. Section 18.5 - "when the level sits on the floor and the 90th-percentile finish time
+   (1.7x expected) is after the epoch ends, aim at the next epoch's floor".
+   When an epoch ends is not on chain (it depends on future mints). Miner: chooseLevel() applies the
+   rule only when the caller passes its own estimate (epochEndsInSeconds, e.g. tokens left in the
+   epoch x 60 s); otherwise it aims at requiredBits. "On the floor" is read as
+   requiredBits <= floorBits(epoch).
+
+4. Section 18.2 - cost figures.
+   SPEC quotes the search as 0.3 % of the solve at 54 bits "in group operations" and warns that
+   unbatched BSGS may cost a few times that in time. The miner batches BSGS (256 lanes, simultaneous
+   inversion) and measures time directly: at 54 bits the search is ~0.8 % of a one-core solve (the
+   same resources), 0.1 % at 64, < 0.01 % from 72 (BENCHMARK.md). At 40 bits it is ~30 %, but in
+   absolute terms 14 ms. Not a problem; the SPEC figure is in different units.
+
+5. Sections 18.2 and 23.3 - point counting above ~100 bits.
+   BSGS needs ~p^(1/4) memory or a correspondingly longer giant-step scan. The wasm counter
+   supports p < 2^128 and is practical to ~96 bits (one lock's search at 96 bits takes minutes on
+   one thread with a 32 MB table). Above that a kangaroo or SEA counter would be needed, as SPEC 23
+   says; such levels are far beyond browser solving anyway. Miner: refuses p >= 2^128 in the order
+   engine with an error; documents the practical limit.
+
+6. Section 8.2 step 8 / section 6 - order of the checks.
+   SPEC fixes the result (accept / reject) but lets a call that fails several checks revert with
+   any of the corresponding errors; sim/lock_reference.py checks 0 < k < n before the embedding and
+   primality checks. Miner: verifyLock() follows the reference order exactly (needed to reproduce
+   the "expect" field of the 20 rejected vectors); the miner only ever submits locks that pass all
+   checks, so the order never matters for what it sends.
+
+7. Section 8.1 / 18.4 - the lock is bound to msg.sender.
+   Not ambiguous, but easy to get wrong on the site: a smart-contract wallet, relayer or batching
+   contract changes msg.sender and turns a valid solution into BadOrder (it becomes another
+   curve). Miner: the solution record carries `miner`, and the README says to send from exactly
+   that account. Also: a solution is useless to anyone else (SPEC 22, A4), so nothing in the
+   miner hides k.
+
+8. Section 18.5 - "never abandon a lock when the level rises" vs. a queue.
+   The job API never cancels or re-targets a job by itself; level changes are the site's decision
+   (chooseLevel for new jobs, solutionStatus/acceptedAt for held solutions). A held solution of
+   level b is reported 'wait-level' while 240*b < currentLevel and becomes 'ready' as the level
+   decays; acceptedAt() computes when, assuming no mints.
+
+9. Section 6.4 comment "also rejects supersingular curves, n = p + 1".
+   n = p + 1 is even (p odd), so 6.1 already rejects it; harmless. The miner runs 6.4 as written.
+
+10. Section 3.1 START_BITS (owner check, section 26.3) - information, not a SPEC defect.
+   On a quiet machine (load ~4-5 of 12 cores) one wasm thread does 16.4 M ops/s at L = 2, so a
+   54-bit lock is ~7 s mean on one Apple M6 core (curve search included: +0.05 s). That is the low
+   end of the 8-11 s quoted; slower devices were still not measured.

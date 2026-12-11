@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { keccak256, bytesToHex } from '../src/keccak.js';
-import { Curve, validateInstance, verifySolution, lockOf, instanceForAddress, normalizeInstance } from '../src/curve.js';
+import { Curve, validateInstance, verifySolution, normalizeInstance } from '../src/curve.js';
 import { mod } from '../src/bigint.js';
 import { curves, curve } from './helpers.js';
 
@@ -41,14 +41,4 @@ test('jacobian mul agrees with repeated affine addition', () => {
     assert.deepEqual(E.mul(k, G), Q);
   }
   assert.equal(E.mul(c.n, G), null);
-});
-
-test('lockOf follows Lock.sol: x from keccak(address) mod p, try-and-increment, y = rhs^((p+1)/4)', () => {
-  for (const bits of [40, 64, 128, 256]) {
-    const c = curve(bits);
-    const P = lockOf('0x' + '11'.repeat(20), c);
-    const inst = instanceForAddress(c, '0x' + '11'.repeat(20));
-    assert.ok(new Curve(c).isOnCurve(P));
-    assert.equal(inst.px, P.x);
-  }
 });
