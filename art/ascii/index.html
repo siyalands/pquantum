@@ -1,0 +1,2347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASCII portraits: three directions</title>
+<style>
+  :root { --bg: #121214; --panel: #1b1b1f; --line: #2e2e35; --text: #ecebe6; --mute: #96949c; --accent: #f2c14e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  header { padding: 28px 32px 6px; max-width: 1560px; margin: 0 auto; }
+  header h1 { margin: 0 0 6px; font-size: 22px; }
+  header p { margin: 0 0 10px; color: var(--mute); max-width: 980px; }
+  .toggle { display: inline-flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 6px 0 4px; }
+  .toggle label { padding: 7px 12px; cursor: pointer; font-size: 13px; color: var(--mute); }
+  .toggle input { display: none; }
+  .toggle input:checked + span { color: var(--text); }
+  .toggle label:has(input:checked) { background: #2a2a31; }
+  main { padding: 16px 32px 48px; max-width: 1560px; margin: 0 auto; display: grid; gap: 22px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px; }
+  .tag { font: 600 11px/1 ui-monospace, Menlo, monospace; letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }
+  h2 { margin: 6px 0 6px; font-size: 28px; }
+  .top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 26px; }
+  .idea { margin: 0 0 12px; color: #d8d6cf; max-width: 640px; }
+  table.spec { border-collapse: collapse; font: 12px/1.55 ui-monospace, Menlo, monospace; color: #cfcdc6; margin-bottom: 12px; }
+  table.spec td { padding: 2px 14px 2px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
+  table.spec td:first-child { color: var(--mute); white-space: nowrap; }
+  .glyphs { margin: 6px 0 0; }
+  .glyphs canvas { image-rendering: pixelated; border-radius: 4px; display: block; max-width: 100%; }
+  .gl { font: 11px/1.5 ui-monospace, Menlo, monospace; color: var(--mute); word-break: break-all; margin-top: 4px; }
+  .hero { display: flex; gap: 14px; align-items: flex-start; }
+  .hero figure { margin: 0; }
+  .hero figcaption { font: 11px/1.4 ui-monospace, Menlo, monospace; color: var(--mute); margin-top: 5px; max-width: 300px; }
+  .hero .big { width: 300px; display: block; border-radius: 6px; image-rendering: pixelated; }
+  .traits { width: 230px; font-size: 12.5px; }
+  .traits table { border-collapse: collapse; width: 100%; }
+  .traits td { padding: 2px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .traits td:first-child { color: var(--mute); padding-right: 8px; white-space: nowrap; }
+  .seed { font: 10px/1.4 ui-monospace, Menlo, monospace; color: #6d6b73; word-break: break-all; margin-top: 8px; }
+  .wallhead { display: flex; align-items: center; gap: 14px; margin: 18px 0 10px; }
+  .wallhead .note { color: var(--mute); font-size: 12px; }
+  button { background: var(--accent); color: #1b1710; border: 0; border-radius: 6px; padding: 8px 14px;
+    font: 600 13px/1 inherit; font-family: inherit; cursor: pointer; }
+  button:hover { filter: brightness(1.08); }
+  .wall { display: flex; flex-wrap: wrap; gap: 8px; }
+  .wall .t { width: 120px; display: block; border-radius: 4px; cursor: pointer; }
+  .wall .t:hover { outline: 2px solid var(--accent); }
+  .warn { color: #ff8a7a; font: 11px ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+  body.shot header, body.shot .top, body.shot .wallhead button, body.shot .wallhead .note { display: none; }
+  body.shot main { padding-top: 18px; }
+  body.shot .wall .t { width: 120px; }
+  @media (max-width: 1100px) { .top { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ASCII portraits: three directions</h1>
+  <p>Every portrait is drawn live from a 256-bit seed. Each trait slot reads 16 bits of the seed, makes a weighted pick ("None" is a real option), a few clash rules tidy up, and the layers are written into a character grid. The page then draws every glyph from a built-in bitmap font, pixel for pixel, which is exactly what an on-chain renderer would put in its SVG. Thumbnails are shown at 120&nbsp;px, the size people will mostly see them at.</p>
+  <div class="toggle" id="mode">
+    <label><input type="radio" name="mode" value="bitmap" checked><span>Bitmap font: option 2, deterministic (what you are judging)</span></label>
+    <label><input type="radio" name="mode" value="text"><span>SVG &lt;text&gt; in your monospace font: option 1, small</span></label>
+  </div>
+</header>
+<main id="main"></main>
+<script>
+// ASCII portrait engine: seed -> traits -> character grid -> pixels / SVG.
+// Shared by all three directions; everything direction-specific (glyphs,
+// palettes, trait layers, weights, clash rules, composition) lives in
+// art/ascii/directions/*.js.
+//
+// Port notes (kept deliberately simple for a Solidity renderer):
+//   * the seed is 256 bits; slot i reads the 16-bit word at bits [16i, 16i+16)
+//   * weighted pick: r = word mod totalWeight, walk the cumulative weights
+//   * clash rules apply in order after all picks
+//   * a grid cell holds one glyph and one ink index; ink 0 is the paper
+//   * a glyph is a fixed bitmap, so the output never depends on a font
+(function (root) {
+  const DIRS = {};
+
+  // ---------- seeds ----------
+  function xmur3(str) {
+    let h = 1779033703 ^ str.length;
+    for (let i = 0; i < str.length; i++) {
+      h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+      h = (h << 13) | (h >>> 19);
+    }
+    return () => {
+      h = Math.imul(h ^ (h >>> 16), 2246822507);
+      h = Math.imul(h ^ (h >>> 13), 3266489909);
+      return (h ^= h >>> 16) >>> 0;
+    };
+  }
+  // Deterministic stand-in for keccak(solution, prevrandao) in the preview.
+  function seedFor(key, n) {
+    const r = xmur3(key + ':' + n);
+    let hex = '';
+    for (let i = 0; i < 8; i++) hex += r().toString(16).padStart(8, '0');
+    return hex;
+  }
+  function words(hex) {
+    hex = hex.replace(/^0x/, '').padStart(64, '0');
+    const w = [];
+    for (let i = 0; i < 16; i++) {
+      const end = 64 - 4 * i;
+      w.push(parseInt(hex.slice(end - 4, end), 16));
+    }
+    return w;
+  }
+
+  // ---------- traits ----------
+  function pickIndex(options, r) {
+    let total = 0;
+    for (const o of options) total += o.w;
+    let t = r % total;
+    for (let i = 0; i < options.length; i++) {
+      if (t < options[i].w) return i;
+      t -= options[i].w;
+    }
+    return options.length - 1;
+  }
+  // clash rule: { if: [slot, [names] | '*'], set: [slot, name], from?: [names] }
+  function roll(D, hex) {
+    const w = words(hex);
+    if (D.slots.length > 16) throw new Error(D.name + ': more than 16 slots');
+    const picks = {};
+    D.slots.forEach((s, i) => (picks[s.id] = pickIndex(s.options, w[i])));
+    const slot = (id) => D.slots.find((s) => s.id === id);
+    const nameOf = (id) => slot(id).options[picks[id]].n;
+    for (const rule of D.clashes || []) {
+      const [ifSlot, ifNames] = rule.if;
+      const cur = nameOf(ifSlot);
+      const hit = ifNames === '*' ? cur !== 'None' : ifNames.includes(cur);
+      if (!hit) continue;
+      const [setSlot, to] = rule.set;
+      if (rule.from && !rule.from.includes(nameOf(setSlot))) continue;
+      const i = slot(setSlot).options.findIndex((o) => o.n === to);
+      if (i < 0) throw new Error(`${D.name}: clash target ${setSlot}/${to} missing`);
+      picks[setSlot] = i;
+    }
+    const t = {};
+    D.slots.forEach((s) => (t[s.id] = s.options[picks[s.id]]));
+    return t;
+  }
+
+  // ---------- grid ----------
+  function makeGrid(cols, rows) {
+    const n = cols * rows;
+    const g = {
+      cols, rows,
+      ch: new Array(n).fill(' '),
+      ink: new Uint8Array(n),
+      tag: new Uint8Array(n), // which layer wrote the cell (for masks)
+      inside(c, r) { return c >= 0 && r >= 0 && c < cols && r < rows; },
+      put(c, r, ch, ink, tag) {
+        if (!g.inside(c, r)) return;
+        const i = r * cols + c;
+        g.ch[i] = ch; g.ink[i] = ink; if (tag !== undefined) g.tag[i] = tag;
+      },
+      get(c, r) { return g.inside(c, r) ? g.ch[r * cols + c] : ' '; },
+      getTag(c, r) { return g.inside(c, r) ? g.tag[r * cols + c] : 0; },
+    };
+    return g;
+  }
+
+  // ---------- fonts ----------
+  // Bitmap fonts: glyphs authored as 'row|row|...' with '#' = ink.
+  // Glyph-function fonts (braille) compute the bitmap from the code point.
+  function prepFont(F) {
+    if (F._ready) return F;
+    F._bits = {};
+    if (F.glyphs) {
+      for (const [ch, s] of Object.entries(F.glyphs)) {
+        const rows = s.split('|');
+        let b = rows.map((r) => r.split('').map((c) => (c === '#' ? 1 : 0)));
+        // bold: classic bitmap emboldening, each row OR-ed with itself shifted
+        // one pixel right (derived at render time, costs no stored bytes)
+        if (F.bold) b = b.map((r) => [...r, 0].map((v, x) => v | (x > 0 ? r[x - 1] : 0)));
+        F._bits[ch] = b;
+      }
+    }
+    F._ready = true;
+    return F;
+  }
+  function glyphBits(F, ch) {
+    if (F.fn) {
+      if (!F._bits[ch]) F._bits[ch] = F.fn(ch);
+      return F._bits[ch];
+    }
+    return F._bits[ch] || null;
+  }
+
+  // ---------- rasteriser (the "option 2" output, pixel exact) ----------
+  function hexRgb(h) {
+    return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  }
+  function toImage(D, out) {
+    const F = prepFont(D.font);
+    const { grid, pal } = out;
+    const W = grid.cols * F.w, H = grid.rows * F.h;
+    const px = new Uint8Array(W * H); // ink index per pixel (0 = paper)
+    const missing = new Set();
+    for (let r = 0; r < grid.rows; r++) {
+      for (let c = 0; c < grid.cols; c++) {
+        const i = r * grid.cols + c;
+        const ch = grid.ch[i];
+        if (ch === ' ') continue;
+        const b = glyphBits(F, ch);
+        if (!b) { missing.add(ch); continue; }
+        const ox = c * F.w + (F.ox || 0), oy = r * F.h + (F.oy || 0);
+        for (let y = 0; y < b.length; y++) {
+          for (let x = 0; x < b[y].length; x++) if (b[y][x]) px[(oy + y) * W + ox + x] = grid.ink[i];
+        }
+      }
+    }
+    if (missing.size) console.warn(`[${D.name}] glyphs missing from font: ${[...missing].join(' ')}`);
+    return { W, H, px, pal };
+  }
+  function drawCanvas(canvas, D, out, scale) {
+    const img = toImage(D, out);
+    const rgb = img.pal.map(hexRgb);
+    canvas.width = img.W * scale;
+    canvas.height = img.H * scale;
+    const ctx = canvas.getContext('2d');
+    const id = ctx.createImageData(img.W, img.H);
+    for (let i = 0; i < img.px.length; i++) {
+      const c = rgb[img.px[i]];
+      id.data[i * 4] = c[0]; id.data[i * 4 + 1] = c[1]; id.data[i * 4 + 2] = c[2]; id.data[i * 4 + 3] = 255;
+    }
+    if (scale === 1) { ctx.putImageData(id, 0, 0); return; }
+    const tmp = document.createElement('canvas');
+    tmp.width = img.W; tmp.height = img.H;
+    tmp.getContext('2d').putImageData(id, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, 0, 0, canvas.width, canvas.height);
+  }
+
+  // ---------- SVG outputs (what a contract would return) ----------
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  // Option 2: each used glyph once as a <path> in <defs>, every cell a <use>.
+  function svgBitmap(D, out) {
+    const F = prepFont(D.font);
+    const { grid, pal } = out;
+    const W = grid.cols * F.w, H = grid.rows * F.h;
+    const ids = new Map();
+    let defs = '';
+    let body = '';
+    for (let r = 0; r < grid.rows; r++) {
+      for (let c = 0; c < grid.cols; c++) {
+        const i = r * grid.cols + c;
+        const ch = grid.ch[i];
+        if (ch === ' ') continue;
+        if (!ids.has(ch)) {
+          const b = glyphBits(F, ch);
+          if (!b) continue;
+          let d = '';
+          for (let y = 0; y < b.length; y++) {
+            let x = 0;
+            while (x < b[y].length) {
+              if (!b[y][x]) { x++; continue; }
+              let n = 0;
+              while (x + n < b[y].length && b[y][x + n]) n++;
+              d += `M${x + (F.ox || 0)} ${y + (F.oy || 0)}h${n}v1h-${n}z`;
+              x += n;
+            }
+          }
+          const id = ids.size.toString(36);
+          ids.set(ch, id);
+          defs += `<path id="${id}" d="${d}"/>`;
+        }
+        body += `<use href="#${ids.get(ch)}" x="${c * F.w}" y="${r * F.h}" fill="${pal[grid.ink[i]]}"/>`;
+      }
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" shape-rendering="crispEdges"><rect width="${W}" height="${H}" fill="${pal[0]}"/><defs>${defs}</defs>${body}</svg>`;
+  }
+
+  // Option 1: one <text> per row in the viewer's monospace font; colour runs
+  // become <tspan>s. textLength pins the row width, nothing pins glyph shape.
+  function svgText(D, out) {
+    const F = prepFont(D.font);
+    const { grid, pal } = out;
+    const W = grid.cols * F.w, H = grid.rows * F.h;
+    const fs = F.textSize || F.h;
+    let body = '';
+    for (let r = 0; r < grid.rows; r++) {
+      // runs: spaces never break a run; a different ink does
+      const runs = [];
+      for (let c = 0; c < grid.cols; c++) {
+        const i = r * grid.cols + c;
+        const ch = grid.ch[i];
+        const t = F.text ? F.text(ch) : ch;
+        const last = runs[runs.length - 1];
+        if (ch === ' ' || (last && last.ink === grid.ink[i])) {
+          if (last) last.s += t; else runs.push({ ink: -1, s: t });
+          if (ch !== ' ' && last && last.ink === -1) last.ink = grid.ink[i];
+        } else runs.push({ ink: grid.ink[i], s: t });
+      }
+      let row = '';
+      let any = false;
+      for (const run of runs) {
+        if (run.ink < 0) row += esc(run.s);
+        else { row += `<tspan fill="${pal[run.ink]}">${esc(run.s)}</tspan>`; any = true; }
+      }
+      if (any) body += `<text y="${(r + 1) * F.h - 1}" textLength="${W}" lengthAdjust="spacing" xml:space="preserve">${row}</text>`;
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="${pal[0]}"/><g font-family="monospace" font-size="${fs}" style="white-space:pre">${body}</g></svg>`;
+  }
+
+  // ---------- storage estimate ----------
+  // Counts what a contract would have to store for the art: trait payloads
+  // (strings at 1 byte/char, numbers at 1 byte), weights (1 byte each),
+  // palette colours (3 bytes), font bitmaps (packed bits), names separately.
+  function stats(D) {
+    const F = prepFont(D.font);
+    let traitBytes = 0, nameBytes = 0, weightBytes = 0, variants = 0;
+    const count = (v) => {
+      if (v == null) return 0;
+      if (typeof v === 'number') return 1;
+      if (typeof v === 'string') return v.length;
+      if (typeof v === 'boolean') return 1;
+      if (Array.isArray(v)) return v.reduce((a, x) => a + count(x), 0);
+      if (typeof v === 'object') return Object.entries(v).reduce((a, [k, x]) => a + (k[0] === '_' ? 0 : count(x)), 0);
+      return 0;
+    };
+    let colours = 0;
+    for (const s of D.slots) {
+      for (const o of s.options) {
+        variants++;
+        weightBytes += 1;
+        nameBytes += o.n.length;
+        for (const [k, v] of Object.entries(o)) {
+          if (k === 'n' || k === 'w' || k[0] === '_') continue;
+          if (k === 'pal') { colours += v.length; traitBytes += v.length * 3; continue; }
+          traitBytes += count(v);
+        }
+      }
+    }
+    let fontBytes = 0, glyphCount;
+    if (F.glyphs) {
+      glyphCount = Object.keys(F.glyphs).length;
+      fontBytes = glyphCount * (Math.ceil((F.gw * F.gh) / 8) + 1);
+    } else {
+      glyphCount = F.count;
+      fontBytes = 0;
+    }
+    return { traitBytes, nameBytes, weightBytes, fontBytes, glyphCount, colours, variants, slots: D.slots.length };
+  }
+
+  // Text dump for quick terminal iteration.
+  function dump(out) {
+    const g = out.grid;
+    const lines = [];
+    for (let r = 0; r < g.rows; r++) lines.push(g.ch.slice(r * g.cols, (r + 1) * g.cols).join(''));
+    return lines.join('\n');
+  }
+
+  function register(key, D) {
+    D.key = key;
+    DIRS[key] = D;
+  }
+  function render(D, hex) {
+    const t = roll(D, hex);
+    const out = D.compose(t, hex, { makeGrid, words });
+    out.traits = t;
+    out.seed = hex;
+    return out;
+  }
+
+  root.ASCII = { DIRS, register, seedFor, words, roll, render, makeGrid, prepFont, glyphBits, toImage, drawCanvas, svgBitmap, svgText, stats, dump };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+// Direction A: Ribbon
+// Typewriter line portraits. Every face is drawn the way people drew faces
+// on office typewriters: outlines from / \ | _ ( ) and friends, two ribbon
+// inks (main + accent) on one paper colour.
+//
+// Grid 32 x 26 cells, cell 6 x 8 px (glyph 5 x 7 + 1 px gap) -> 192 x 208 px.
+//
+// Sprite format: { r, c, p: [rows], m, k, a }
+//   r, c  top-left cell; with a: 'chin' the row is relative to the face's chin
+//   p     rows of glyphs; ' ' is transparent, '$' writes an opaque blank
+//   m: 1  rows are the LEFT part only; the right part is the mirror image
+//         around the vertical centre line (col c <-> 31 - c, / <-> \ ...)
+//   k     ink: 1 = main ribbon, 2 = accent ribbon (default 1)
+ASCII.register('ribbon', (() => {
+  const COLS = 32, ROWS = 26;
+
+  // 5x7 typewriter face. '#' = ink. Slightly heavy strokes so lines survive
+  // a downscale to thumbnail size.
+  const glyphs = {
+    '!': '..#..|..#..|..#..|..#..|..#..|.....|..#..',
+    '"': '.#.#.|.#.#.|.#.#.|.....|.....|.....|.....',
+    '#': '.#.#.|.#.#.|#####|.#.#.|#####|.#.#.|.#.#.',
+    '%': '##..#|##..#|...#.|..#..|.#...|#..##|#..##',
+    '&': '.##..|#..#.|#.#..|.#...|#.#.#|#..#.|.##.#',
+    "'": '..#..|..#..|..#..|.....|.....|.....|.....',
+    '(': '...#.|..#..|.#...|.#...|.#...|..#..|...#.',
+    ')': '.#...|..#..|...#.|...#.|...#.|..#..|.#...',
+    '*': '.....|..#..|#.#.#|.###.|#.#.#|..#..|.....',
+    '+': '.....|..#..|..#..|#####|..#..|..#..|.....',
+    ',': '.....|.....|.....|.....|.##..|..#..|.#...',
+    '-': '.....|.....|.....|#####|.....|.....|.....',
+    '.': '.....|.....|.....|.....|.....|.##..|.##..',
+    '/': '....#|....#|...#.|..#..|.#...|#....|#....',
+    ':': '.....|.##..|.##..|.....|.##..|.##..|.....',
+    ';': '.....|.##..|.##..|.....|.##..|..#..|.#...',
+    '<': '...#.|..#..|.#...|#....|.#...|..#..|...#.',
+    '=': '.....|.....|#####|.....|#####|.....|.....',
+    '>': '.#...|..#..|...#.|....#|...#.|..#..|.#...',
+    '@': '.###.|#...#|#.###|#.#.#|#.###|#....|.###.',
+    '[': '.###.|.#...|.#...|.#...|.#...|.#...|.###.',
+    '\\': '#....|#....|.#...|..#..|...#.|....#|....#',
+    ']': '.###.|...#.|...#.|...#.|...#.|...#.|.###.',
+    '^': '..#..|.#.#.|#...#|.....|.....|.....|.....',
+    '_': '.....|.....|.....|.....|.....|.....|#####',
+    '`': '.#...|..#..|...#.|.....|.....|.....|.....',
+    '{': '...##|..#..|..#..|.#...|..#..|..#..|...##',
+    '|': '..#..|..#..|..#..|..#..|..#..|..#..|..#..',
+    '}': '##...|..#..|..#..|...#.|..#..|..#..|##...',
+    '~': '.....|.....|.#...|#.#.#|...#.|.....|.....',
+    '0': '.###.|#...#|#..##|#.#.#|##..#|#...#|.###.',
+    '8': '.###.|#...#|#...#|.###.|#...#|#...#|.###.',
+    'O': '.###.|#...#|#...#|#...#|#...#|#...#|.###.',
+    'o': '.....|.....|.###.|#...#|#...#|#...#|.###.',
+    'u': '.....|.....|#...#|#...#|#...#|#..##|.##.#',
+    'v': '.....|.....|#...#|#...#|#...#|.#.#.|..#..',
+    'V': '#...#|#...#|#...#|#...#|.#.#.|.#.#.|..#..',
+    'w': '.....|.....|#...#|#...#|#.#.#|#.#.#|.#.#.',
+    'x': '.....|.....|#...#|.#.#.|..#..|.#.#.|#...#',
+    'c': '.....|.....|.###.|#....|#....|#...#|.###.',
+    'U': '#...#|#...#|#...#|#...#|#...#|#...#|.###.',
+    'T': '#####|..#..|..#..|..#..|..#..|..#..|..#..',
+    'Y': '#...#|#...#|.#.#.|..#..|..#..|..#..|..#..',
+    'X': '#...#|#...#|.#.#.|..#..|.#.#.|#...#|#...#',
+    'H': '#...#|#...#|#...#|#####|#...#|#...#|#...#',
+    'm': '.....|.....|##.#.|#.#.#|#.#.#|#.#.#|#.#.#',
+    'n': '.....|.....|#.##.|##..#|#...#|#...#|#...#',
+    'e': '.....|.....|.###.|#...#|#####|#....|.###.',
+    'a': '.....|.....|.###.|....#|.####|#...#|.####',
+    's': '.....|.....|.####|#....|.###.|....#|####.',
+    't': '.#...|.#...|####.|.#...|.#...|.#..#|..##.',
+    'r': '.....|.....|#.##.|##..#|#....|#....|#....',
+    'i': '..#..|.....|.##..|..#..|..#..|..#..|.###.',
+    'l': '.##..|..#..|..#..|..#..|..#..|..#..|.###.',
+    'y': '.....|.....|#...#|#...#|.####|....#|.###.',
+    'h': '#....|#....|#.##.|##..#|#...#|#...#|#...#',
+    'd': '....#|....#|.##.#|#..##|#...#|#...#|.####',
+    'b': '#....|#....|#.##.|##..#|#...#|#...#|####.',
+    'g': '.....|.....|.####|#...#|.####|....#|.###.',
+    'p': '.....|.....|####.|#...#|####.|#....|#....',
+    'k': '#....|#....|#..#.|#.#..|##...|#.#..|#..#.',
+  };
+
+  const MIR = { '/': '\\', '\\': '/', '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<', '`': "'", "'": '`', b: 'd', d: 'b', p: 'q' };
+
+  // shorthand: mirrored sprite rows
+  const M = (r, c, p, k, a) => ({ r, c, p, m: 1, k: k || 1, a });
+  const S = (r, c, p, k, a) => ({ r, c, p, m: 0, k: k || 1, a });
+  // ears: column relative to the face side, mirrored
+  const E = (r, c, p) => ({ r, c, p, m: 1, k: 1, ac: 'side', rel: 1 });
+  // hair / hats: row relative to the head top, drawn for side col 7 and
+  // shifted with the face width
+  const H = (r, p, k) => ({ r, c: 0, p, m: 1, k: k || 1, a: 'top', ac: 'side' });
+
+  const slots = [
+    {
+      id: 'scheme', label: 'Paper & ribbon',
+      options: [
+        { n: 'Office', w: 24, pal: ['#f1e9d6', '#1f1c1a', '#c63a2c'] },
+        { n: 'Carbon copy', w: 16, pal: ['#eef0f4', '#33358f', '#33358f'] },
+        { n: 'Manila', w: 14, pal: ['#e4c98f', '#3d2717', '#2e6a4c'] },
+        { n: 'Greenbar', w: 12, pal: ['#dcebd6', '#1d3626', '#b8462e'] },
+        { n: 'Blueprint', w: 10, pal: ['#1d3a6e', '#e9eef8', '#ffcf4d'] },
+        { n: 'Night shift', w: 10, pal: ['#151413', '#ece5d3', '#ff6b3d'] },
+        { n: 'Pink slip', w: 10, pal: ['#f5d3d6', '#3b1e2a', '#d0305a'] },
+        { n: 'Telex', w: 6, pal: ['#f4e04d', '#1a1a1a', '#1a1a1a'] },
+      ],
+    },
+    {
+      id: 'bg', label: 'Background',
+      options: [
+        { n: 'None', w: 22 },
+        { n: 'Dots', w: 12, tile: ['.   ', '    ', '  . ', '    '], k: 1 },
+        { n: 'Rain', w: 10, tile: ['/     ', '   /  ', '      '], k: 2 },
+        { n: 'Grid', w: 10, tile: ['+   ', '    '], k: 1 },
+        { n: 'Waves', w: 10, tile: ['~   ', '    ', '  ~ ', '    '], k: 2 },
+        { n: 'Ruled', w: 10, tile: ['------', '      '], k: 2 },
+        { n: 'Hatch', w: 8, tile: ['\\ ', ' \\'], k: 1 },
+        { n: 'Stars', w: 8, tile: ['*       ', '     .  ', '  .     ', '      * ', ' .      ', '    .   '], k: 2 },
+        { n: 'Tickets', w: 6, tile: ['[==]', '    '], k: 2 },
+      ],
+    },
+    {
+      id: 'face', label: 'Face',
+      options: [
+        {
+          n: 'Oval', w: 20, top: 3, chin: 16, side: 7,
+          l: M(3, 0, [
+            '           _.---',
+            '        .-`     ',
+            '       /        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '        \\       ',
+            '         \\      ',
+            '          `.    ',
+            '            `-._',
+          ]),
+        },
+        {
+          n: 'Round', w: 16, top: 3, chin: 15, side: 6,
+          l: M(3, 0, [
+            '          _.----',
+            '       .-`      ',
+            '      /         ',
+            '      |         ',
+            '      |         ',
+            '      |         ',
+            '      |         ',
+            '      |         ',
+            '      |         ',
+            '       \\        ',
+            '        `.      ',
+            '          `-.   ',
+            '             `--',
+          ]),
+        },
+        {
+          n: 'Square', w: 14, top: 3, chin: 16, side: 7,
+          l: M(3, 0, [
+            '         _______',
+            '       .`       ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '        \\       ',
+            '         \\      ',
+            '          |_____',
+          ]),
+        },
+        {
+          n: 'Long', w: 12, top: 2, chin: 17, side: 8,
+          l: M(2, 0, [
+            '           _.---',
+            '         .`     ',
+            '        /       ',
+            '        |       ',
+            '        |       ',
+            '        |       ',
+            '        |       ',
+            '        |       ',
+            '        |       ',
+            '        |       ',
+            '        |       ',
+            '        |       ',
+            '         \\      ',
+            '          \\     ',
+            '           `.   ',
+            '             `-.',
+          ]),
+        },
+        {
+          n: 'Heart', w: 12, top: 3, chin: 16, side: 6,
+          l: M(3, 0, [
+            '          _.----',
+            '       .-`      ',
+            '      /         ',
+            '      |         ',
+            '      |         ',
+            '      |         ',
+            '      |         ',
+            '      |         ',
+            '       \\        ',
+            '        \\       ',
+            '         `.     ',
+            '           `.   ',
+            '             `. ',
+            '               \\',
+          ]),
+        },
+        {
+          n: 'Jowly', w: 10, top: 3, chin: 16, side: 7,
+          l: M(3, 0, [
+            '           _.---',
+            '        .-`     ',
+            '       /        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '      (         ',
+            '      (         ',
+            '       \\        ',
+            '        `.      ',
+            '          `-..__',
+            '             `-.',
+          ]),
+        },
+        {
+          n: 'Gaunt', w: 10, top: 3, chin: 16, side: 7,
+          l: M(3, 0, [
+            '           _.---',
+            '        .-`     ',
+            '       /        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '       |        ',
+            '        \\  (    ',
+            '        |       ',
+            '        |       ',
+            '        |       ',
+            '         \\      ',
+            '          \\     ',
+            '           `.__.',
+          ]),
+        },
+      ],
+    },
+    {
+      id: 'ears', label: 'Ears',
+      options: [
+        { n: 'Round', w: 30, l: E(9, -3, ['  ,', ' ( ', '  `']) },
+        { n: 'Big', w: 16, l: E(8, -4, ['  .', ' / ', '(  ', ' \\ ', '  `']) },
+        { n: 'Pointed', w: 10, l: E(7, -4, ['\\  ', ' \\ ', '  (', '  `']) },
+        { n: 'Small', w: 18, l: E(9, -3, ['  (', '  `']) },
+        { n: 'None', w: 8 },
+      ],
+    },
+    {
+      id: 'brows', label: 'Brows',
+      options: [
+        { n: 'Straight', w: 18, l: M(8, 10, ['---']) },
+        { n: 'Arched', w: 16, l: M(8, 10, [',-.']) },
+        { n: 'Stern', w: 14, l: M(8, 10, ['~-_']) },
+        { n: 'Worried', w: 12, l: M(8, 10, ['_-~']) },
+        { n: 'Heavy', w: 12, l: M(8, 10, ['===']) },
+        { n: 'Raised', w: 8, l: S(7, 10, ['.-.     ___']) },
+        { n: 'Unibrow', w: 6, l: S(8, 10, ['~~~~~~~~~~~~']) },
+        { n: 'None', w: 6 },
+      ],
+    },
+    {
+      id: 'eyes', label: 'Eyes',
+      options: [
+        { n: 'Open', w: 18, l: M(9, 10, ['(o)']) },
+        { n: 'Beads', w: 14, l: M(9, 10, [' o ']) },
+        { n: 'Wide', w: 12, l: M(9, 10, ['(O)']) },
+        { n: 'Almond', w: 12, l: M(9, 10, ['<o>']) },
+        { n: 'Glee', w: 10, l: M(9, 10, [' ^ ']) },
+        { n: 'Sideways', w: 10, l: S(9, 10, ['( o)    ( o)']) },
+        { n: 'Tired', w: 10, l: M(9, 10, ['(o)', "`-'"]) },
+        { n: 'Wink', w: 8, l: S(9, 10, ['(o)      >-<']) },
+        { n: 'Stare', w: 6, l: M(9, 10, ['(@)']) },
+        { n: 'Lashes', w: 8, l: M(8, 10, ["'''", '(o)']) },
+      ],
+    },
+    {
+      id: 'nose', label: 'Nose',
+      options: [
+        { n: 'Corner', w: 20, l: S(10, 15, [' |', '_|']) },
+        { n: 'Lean', w: 16, l: S(10, 15, ['/', '/_']) },
+        { n: 'Button', w: 16, l: S(11, 14, ['(__)']) },
+        { n: 'Nostrils', w: 12, l: S(11, 14, ['o  o']) },
+        { n: 'Bridge', w: 10, l: S(10, 14, ['|  |', '`--`']) },
+        { n: 'Beak', w: 8, l: S(10, 15, ['\\', ' >']) },
+        { n: 'Hook', w: 8, l: S(10, 15, [')', '_)']) },
+      ],
+    },
+    {
+      id: 'mouth', label: 'Mouth',
+      options: [
+        { n: 'Flat', w: 16, l: S(13, 14, ['----']) },
+        { n: 'Smile', w: 18, l: S(13, 13, ['\\____/']) },
+        { n: 'Grin', w: 12, l: S(13, 13, ['\\====/']) },
+        { n: 'Smirk', w: 12, l: S(13, 14, ["---'"]) },
+        { n: 'Open', w: 10, l: S(13, 14, ['.--.', '`--`']) },
+        { n: 'Lips', w: 10, l: S(13, 14, ['<==>'], 2) },
+        { n: 'Frown', w: 8, l: S(13, 14, ['/--\\']) },
+        { n: 'Tongue', w: 6, l: [S(13, 14, ['\\__/']), S(14, 15, ['U'], 2)] },
+        { n: 'Whistle', w: 6, l: S(13, 16, ['o']) },
+      ],
+    },
+    {
+      id: 'beard', label: 'Facial hair',
+      options: [
+        { n: 'None', w: 50 },
+        { n: 'Moustache', w: 10, l: S(12, 13, ['/~~~~\\']) },
+        { n: 'Handlebar', w: 6, l: S(12, 12, ['_/~~~~\\_']) },
+        { n: 'Goatee', w: 8, l: S(-2, 14, ['%%%%', ' %% '], 1, 'chin') },
+        { n: 'Stubble', w: 8, l: M(-4, 9, [" '  ' ", "   '  '", "     ' '"], 1, 'chin') },
+        { n: 'Full beard', w: 8, l: M(-6, 8, ['%      ', '%%     ', '%%%   %', '%%%%%%%', ' %%%%%%', '   %%%%', '     %%'], 1, 'chin') },
+        { n: 'Chinstrap', w: 6, l: M(-4, 8, ['|', '%', ' %%', '   %%%%%'], 1, 'chin') },
+      ],
+    },
+    {
+      id: 'glasses', label: 'Glasses',
+      options: [
+        { n: 'None', w: 60 },
+        { n: 'Round', w: 12, l: M(9, 9, ['(   )--']) },
+        { n: 'Square', w: 10, l: M(9, 9, ['[   ]--']) },
+        { n: 'Shades', w: 10, l: M(9, 9, ['(###)--']) },
+        { n: 'Monocle', w: 6, l: [S(9, 18, ['(   )']), S(10, 22, [')', '|', '(']) ] },
+        { n: 'Goggles', w: 6, l: M(9, 7, ['=[   ]==='], 2) },
+        { n: 'Half moons', w: 8, l: M(10, 9, ['`---`-']) },
+      ],
+    },
+    {
+      id: 'hair', label: 'Hair',
+      options: [
+        { n: 'None', w: 8 },
+        {
+          n: 'Crop', w: 14,
+          l: H(-1, [
+            '          ______',
+            "       .-'''''''",
+            "      /'''''''$$",
+            '      |$$$$$$$$$',
+          ]),
+        },
+        {
+          n: 'Curls', w: 12,
+          l: H(-3, [
+            '          @@@@@@',
+            '       @@@@@@@@@',
+            '     @@@@@@@@@@@',
+            '    @@@@@@@@@@@@',
+            '    @@@@@@$$$$$$',
+            '    @@@@        ',
+            '    @@@         ',
+            '     @@         ',
+          ]),
+        },
+        {
+          n: 'Side part', w: 12,
+          l: { r: -2, c: 5, a: 'top', ac: 'side', m: 0, k: 1, p: [
+            '      _.-------._     ',
+            '   .-/////////////\\\\  ',
+            '  ////////$$$$$$$$\\\\ ',
+            '  |///$$$$$$$$$$$$$||',
+            '  |/              ||',
+          ] },
+        },
+        {
+          n: 'Long', w: 12,
+          l: H(-2, [
+            '          _.----',
+            '       .-`  ,   ',
+            '      /  ,`/ $$$',
+            '     /  /  $$$$$',
+            '     | |        ',
+            '     | |        ',
+            '     | |        ',
+            '     | |        ',
+            '     | |        ',
+            '     | |        ',
+            '     | |        ',
+            '     | |        ',
+            '     | `        ',
+            '     |          ',
+            '     |          ',
+            '     |          ',
+            '     `          ',
+          ]),
+        },
+        {
+          n: 'Bun', w: 8,
+          l: H(-3, [
+            '             .-.',
+            '            (@@@',
+            '        _.-`````',
+            '      .`$$$$$$$$',
+          ]),
+        },
+        {
+          n: 'Mohawk', w: 6,
+          l: H(-4, [
+            '              ||',
+            '              ||',
+            '              ||',
+            '              ||',
+            '             |||',
+          ]),
+        },
+        {
+          n: 'Spikes', w: 8,
+          l: H(-2, [
+            '           /\\  /',
+            '       /\\ /  \\/ ',
+            '    /\\/  V      ',
+            '    \\    $$$$$$$',
+            '     \\  $$$$$$$$',
+          ]),
+        },
+        {
+          n: 'Bob', w: 10,
+          l: H(-2, [
+            '          _.----',
+            '       .-`      ',
+            '      /(((((((((',
+            '     /|$$$$$$$$$',
+            '    | |         ',
+            '    | |         ',
+            '    | |         ',
+            '    | |         ',
+            '    | |         ',
+            '    | |         ',
+            '    |_|         ',
+          ]),
+        },
+        {
+          n: 'Braids', w: 6,
+          l: H(-2, [
+            '          _.----',
+            "       .-'//////",
+            '      /////$$$$$',
+            '      |$$       ',
+            '     8          ',
+            '     8          ',
+            '     8          ',
+            '     8          ',
+            '     8          ',
+            '     8          ',
+            '     8          ',
+            '     8          ',
+            '     8          ',
+            '     Y          ',
+          ]),
+        },
+      ],
+    },
+    {
+      id: 'hat', label: 'Headwear',
+      options: [
+        { n: 'None', w: 56 },
+        {
+          n: 'Beanie', w: 8,
+          l: H(-3, [
+            '             .-.',
+            '          _.-(_)',
+            '       .-`      ',
+            '      |HHHHHHHHH',
+            '      |HHHHHHHHH',
+          ], 2),
+        },
+        {
+          n: 'Cap', w: 8,
+          l: { r: -3, c: 0, a: 'top', ac: 'side', m: 0, k: 2, p: [
+            '         _.------._         ',
+            '       .`          `.       ',
+            '      /              \\      ',
+            '      |______________|_____ ',
+            '      $$$$$$$$$$$$$$$$      ',
+          ] },
+        },
+        {
+          n: 'Top hat', w: 4,
+          l: H(-3, [
+            '         .------',
+            '         |      ',
+            '         |======',
+            '     ===========',
+          ]),
+        },
+        {
+          n: 'Beret', w: 6,
+          l: { r: -2, c: 0, a: 'top', ac: 'side', m: 0, k: 2, p: [
+            '                      ,     ',
+            '        _.-~~~~~~~~-._      ',
+            '     (________________)     ',
+            '      $$$$$$$$$$$$$$$$      ',
+          ] },
+        },
+        { n: 'Headband', w: 6, l: H(2, ['      =========='], 2) },
+        { n: 'Bow', w: 4, l: { r: -1, c: 20, a: 'top', ac: 'side', m: 0, k: 2, p: ['_  _', '\\><', '/  \\'] } },
+        {
+          n: 'Hood', w: 6,
+          l: H(-3, [
+            '          _.----',
+            '       .-`      ',
+            '     .`         ',
+            '    /           ',
+            '   /            ',
+            '  |             ',
+            '  |             ',
+            '  |             ',
+            '  |             ',
+            '  |             ',
+            '  |             ',
+            '  |             ',
+            '  |             ',
+            '  |             ',
+            '   \\            ',
+            '    \\           ',
+            '     \\          ',
+            '      `.        ',
+          ]),
+        },
+      ],
+    },
+    {
+      id: 'jewel', label: 'Earrings & neck',
+      options: [
+        { n: 'None', w: 40 },
+        { n: 'Studs', w: 12, l: M(12, 5, ['*'], 2) },
+        { n: 'Hoops', w: 12, l: M(12, 5, ['O'], 2) },
+        { n: 'Drops', w: 8, l: M(12, 5, ['|', 'V'], 2) },
+        { n: 'Single hoop', w: 8, l: S(12, 26, ['O'], 2) },
+        { n: 'Choker', w: 8, l: S(2, 12, ['=o==o=o=='], 2, 'chin') },
+        { n: 'Pendant', w: 6, l: S(4, 13, ['\\    /', ' \\  /', '  <>'], 2, 'chin') },
+      ],
+    },
+    {
+      id: 'top', label: 'Clothing',
+      options: [
+        {
+          n: 'Crew tee', w: 14,
+          l: M(19, 0, [
+            '       ____.    ',
+            '   _.-`     \\   ',
+            '  /          `-.',
+            ' /              ',
+            '|               ',
+            '|               ',
+            '|               ',
+          ]),
+        },
+        {
+          n: 'V-neck', w: 12,
+          l: M(19, 0, [
+            '       ____\\    ',
+            '   _.-`     \\   ',
+            '  /          \\  ',
+            ' /            \\ ',
+            '|              \\',
+            '|               ',
+            '|               ',
+          ]),
+        },
+        {
+          n: 'Collar & tie', w: 10,
+          l: [M(19, 0, [
+            '       ___|\\    ',
+            '   _.-`   | >   ',
+            '  /       |/  /=',
+            ' /        |  /  ',
+            '|         | |   ',
+            '|         | |   ',
+            '|         | |   ',
+          ]), S(21, 15, ['\\/', '/\\', '||', '||', '\\/', '  '], 2)],
+        },
+        {
+          n: 'Turtleneck', w: 10,
+          l: M(18, 0, [
+            '           |====',
+            '       ____|====',
+            '   _.-`    |====',
+            '  /         `--.',
+            ' /              ',
+            '|               ',
+            '|               ',
+            '|               ',
+          ]),
+        },
+        {
+          n: 'Hoodie', w: 10,
+          l: [M(18, 0, [
+            '        .-.     ',
+            '   _.-`/   \\    ',
+            '  /   |     `.__',
+            ' /    |         ',
+            '|      \\        ',
+            '|       `.      ',
+            '|         `-.__.',
+            '|           |   ',
+          ]), M(22, 13, ['|', '|', 'o'], 2)],
+        },
+        {
+          n: 'Overalls', w: 8,
+          l: [M(19, 0, [
+            '       ____.    ',
+            '   _.-`     \\   ',
+            '  /          `-.',
+            ' /    ||        ',
+            '|     ||########',
+            '|     ||########',
+            '|     ||########',
+          ]), M(23, 7, ['o'], 2)],
+        },
+        {
+          n: 'Stripes', w: 8,
+          l: M(19, 0, [
+            '       ____.    ',
+            '   _.-`     \\   ',
+            '  /==========`-.',
+            ' /              ',
+            '|===============',
+            '|               ',
+            '|===============',
+          ]),
+        },
+        {
+          n: 'Scarf', w: 8,
+          l: [M(19, 0, [
+            '       ____.    ',
+            '   _.-`     \\   ',
+            '  /          `-.',
+            ' /              ',
+            '|               ',
+            '|               ',
+            '|               ',
+          ]), S(18, 10, ['~~~~~~~~~~~~', '  ~~~~~~~~  ', '      ||    ', '      ||    ', '      ##    '], 2)],
+        },
+      ],
+    },
+  ];
+
+  const clashes = [
+    { if: ['hat', ['Hood']], set: ['hair', 'Crop'], from: ['Long', 'Bob', 'Braids', 'Curls', 'Mohawk', 'Spikes', 'Bun', 'Side part'] },
+    { if: ['hat', ['Top hat', 'Beanie', 'Cap', 'Beret']], set: ['hair', 'Crop'], from: ['Mohawk', 'Spikes', 'Bun', 'Curls'] },
+    { if: ['glasses', ['Goggles', 'Shades']], set: ['brows', 'Straight'], from: ['Raised'] },
+    { if: ['top', ['Turtleneck', 'Scarf']], set: ['jewel', 'Studs'], from: ['Choker', 'Pendant'] },
+    { if: ['beard', ['Full beard', 'Handlebar']], set: ['mouth', 'Flat'], from: ['Tongue', 'Lips'] },
+    { if: ['hair', ['Long', 'Bob', 'Braids']], set: ['ears', 'None'] },
+  ];
+
+  // ---------- composition ----------
+  function place(G, spr, ink, tag, anchors) {
+    if (!spr) return;
+    if (Array.isArray(spr)) { spr.forEach((s) => place(G, s, ink, tag, anchors)); return; }
+    const r0 = spr.r + (spr.a ? anchors[spr.a] : 0);
+    // ac: shift by the face side (rel: relative to the side itself, else to col 7)
+    const c0 = spr.c + (spr.ac ? anchors[spr.ac] - (spr.rel ? 0 : 7) : 0);
+    const k = spr.k || ink;
+    spr.p.forEach((row, dy) => {
+      for (let i = 0; i < row.length; i++) {
+        const ch = row[i];
+        if (ch === ' ') continue;
+        const c = c0 + i;
+        if (spr.m && c > COLS / 2 - 1) continue; // mirrored sprites own the left half only
+        const out = ch === '$' ? ' ' : ch;
+        G.put(c, r0 + dy, out, k, tag);
+        if (spr.m) G.put(COLS - 1 - c, r0 + dy, ch === '$' ? ' ' : MIR[out] || out, k, tag);
+      }
+    });
+  }
+
+  function compose(t, hex, { makeGrid }) {
+    const G = makeGrid(COLS, ROWS);
+    const anchors = { chin: t.face.chin, top: t.face.top, side: t.face.side };
+    const pal = t.scheme.pal;
+    // body first, then the head over it
+    place(G, t.top.l, 1, 1, anchors);
+    // neck
+    for (let r = t.face.chin + 1; r < 20; r++) { G.put(12, r, '|', 1, 1); G.put(19, r, '|', 1, 1); for (let c = 13; c < 19; c++) G.put(c, r, ' ', 1, 1); }
+    if (t.hat.n === 'Hood') place(G, t.hat.l, 1, 1, anchors);
+    // clear the head area so the background never shows through it
+    const fl = t.face.l;
+    fl.p.forEach((row, dy) => {
+      const first = row.search(/\S/);
+      if (first < 0) return;
+      for (let c = first; c < COLS - first; c++) G.put(c, fl.r + dy, ' ', 1, 1);
+    });
+    place(G, fl, 1, 1, anchors);
+    place(G, t.ears.l, 1, 1, anchors);
+    place(G, t.beard.l, 1, 1, anchors);
+    place(G, t.mouth.l, 1, 1, anchors);
+    place(G, t.nose.l, 1, 1, anchors);
+    place(G, t.eyes.l, 1, 1, anchors);
+    place(G, t.brows.l, 1, 1, anchors);
+    place(G, t.hair.l, 1, 1, anchors);
+    place(G, t.glasses.l, 1, 1, anchors);
+    if (t.hat.n !== 'Hood') place(G, t.hat.l, 1, 1, anchors);
+    place(G, t.jewel.l, 2, 1, anchors);
+
+    // background: only outside the figure's row span
+    if (t.bg.tile) {
+      const tile = t.bg.tile;
+      for (let r = 0; r < ROWS; r++) {
+        let lo = COLS, hi = -1;
+        for (let c = 0; c < COLS; c++) if (G.getTag(c, r)) { lo = Math.min(lo, c); hi = Math.max(hi, c); }
+        for (let c = 0; c < COLS; c++) {
+          if (c >= lo - 1 && c <= hi + 1) continue;
+          const row = tile[r % tile.length];
+          const ch = row[c % row.length];
+          if (ch !== ' ') G.put(c, r, ch, t.bg.k, 0);
+        }
+      }
+    }
+    return { grid: G, pal };
+  }
+
+  return {
+    name: 'Ribbon',
+    tagline: 'classic typewriter ASCII',
+    idea:
+      'Faces typed the way office clerks once doodled on a typewriter: outlines from slashes, brackets and underscores, struck in a main ribbon and an accent ribbon on one sheet of paper. Every portrait is pure line work, so personality comes from the small marks: a raised brow, a smirk, a wink.',
+    font: { w: 6, h: 8, gw: 5, gh: 7, glyphs, bold: 1, textSize: 9.6 },
+    glyphNote: 'printable ASCII, 5 x 7 bitmaps, drawn emboldened (+1 px right) in a 6 x 8 cell',
+    colourNote: '3 per portrait (paper + main ribbon + accent ribbon); 8 schemes, 24 colour entries in all',
+    renderNote: 'trait bytes count sprite strings as written (spaces included; run-length packing would roughly halve them). Sprite rows copied into the grid in layer order; left halves mirrored; background tile only outside the figure row span',
+    cols: COLS, rows: ROWS,
+    slots, clashes, compose,
+  };
+})());
+
+</script>
+<script>
+// Direction B: Lamplight
+// Shaded ASCII. The head, hair and shoulders are simple solids (ellipses,
+// superellipses, rectangles) lit by one lamp; the light level of every cell
+// picks a glyph from a density ramp. Features are glyph overlays.
+//
+// Grid 40 x 34 cells, cell 6 x 8 px -> 240 x 272 px.
+// All geometry is in pixel units of that canvas; trait options store small
+// integers (1 byte each in a contract).
+ASCII.register('lamplight', (() => {
+  const COLS = 40, ROWS = 34, CW = 6, CH = 8;
+  const W = COLS * CW, H = ROWS * CH;
+
+  // 5x7 glyphs, designed so the ramp ' .:-+=*#%@' has strictly increasing
+  // ink coverage (2, 4, 5, 9, 10, 11, 16, 17, 22 px).
+  const glyphs = {
+    '.': '.....|.....|.....|.....|.....|.##..|.....',
+    ':': '.....|.##..|.....|.....|.....|.##..|.....',
+    '-': '.....|.....|.....|#####|.....|.....|.....',
+    '+': '.....|..#..|..#..|#####|..#..|..#..|.....',
+    '=': '.....|.....|#####|.....|#####|.....|.....',
+    '*': '.....|#.#.#|.###.|#####|.###.|#.#.#|.....',
+    '#': '.#.#.|#####|.#.#.|.#.#.|#####|.#.#.|.#.#.',
+    '%': '##..#|##.#.|..#..|.#...|#..##|...##|..#..',
+    '@': '.###.|#...#|#.###|#.#.#|#.###|#....|.####',
+    // hair and texture
+    ',': '.....|.....|.....|.....|..#..|..#..|.#...',
+    "'": '..#..|..#..|.#...|.....|.....|.....|.....',
+    ';': '.....|..#..|.....|.....|..#..|..#..|.#...',
+    '~': '.....|.....|.#...|#.#.#|...#.|.....|.....',
+    '/': '....#|...#.|...#.|..#..|.#...|.#...|#....',
+    '\\': '#....|.#...|.#...|..#..|...#.|...#.|....#',
+    '|': '..#..|..#..|..#..|..#..|..#..|..#..|..#..',
+    '(': '...#.|..#..|.#...|.#...|.#...|..#..|...#.',
+    ')': '.#...|..#..|...#.|...#.|...#.|..#..|.#...',
+    '&': '.##..|#..#.|#.#..|.#...|#.#.#|#..#.|.##.#',
+    '8': '.###.|#...#|#...#|.###.|#...#|#...#|.###.',
+    // features
+    'o': '.....|.....|.###.|#...#|#...#|#...#|.###.',
+    'O': '.###.|#...#|#...#|#...#|#...#|#...#|.###.',
+    '0': '.###.|#####|#####|#####|#####|#####|.###.',
+    '<': '...#.|..#..|.#...|#....|.#...|..#..|...#.',
+    '>': '.#...|..#..|...#.|....#|...#.|..#..|.#...',
+    '^': '..#..|.#.#.|#...#|.....|.....|.....|.....',
+    'v': '.....|.....|#...#|#...#|.#.#.|.#.#.|..#..',
+    '_': '.....|.....|.....|.....|.....|.....|#####',
+    'w': '.....|.....|#...#|#...#|#.#.#|#.#.#|.#.#.',
+    '[': '.###.|.#...|.#...|.#...|.#...|.#...|.###.',
+    ']': '.###.|...#.|...#.|...#.|...#.|...#.|.###.',
+    'x': '.....|.....|#...#|.#.#.|..#..|.#.#.|#...#',
+    'u': '.....|.....|#...#|#...#|#...#|#...#|.###.',
+  };
+  const RAMP = ' .:-+=*#%@';
+
+  // ---------- geometry helpers ----------
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  // superellipse: 0 inside centre, 1 on the edge; exponent n
+  const se = (x, y, cx, cy, a, b, n) => Math.pow(Math.abs((x - cx) / a), n) + Math.pow(Math.abs((y - cy) / b), n);
+  const ell = (x, y, cx, cy, a, b) => ((x - cx) / a) ** 2 + ((y - cy) / b) ** 2;
+
+  const slots = [
+    {
+      id: 'light', label: 'Lamp',
+      options: [
+        { n: 'Left', w: 22, L: [-6, -4, 6] },
+        { n: 'Right', w: 22, L: [6, -4, 6] },
+        { n: 'Above', w: 14, L: [0, -8, 5] },
+        { n: 'Below', w: 8, L: [0, 7, 5] },
+        { n: 'Front', w: 12, L: [0, -1, 9] },
+        { n: 'Rim left', w: 8, L: [-9, -2, -2] },
+        { n: 'Rim right', w: 8, L: [9, -2, -2] },
+      ],
+    },
+    {
+      id: 'scheme', label: 'Room',
+      // paper, background ink, accent ink
+      options: [
+        { n: 'Lamp', w: 20, pal: ['#16110c', '#5a3f22', '#ffcf5a'] },
+        { n: 'Neon', w: 14, pal: ['#0d0b17', '#3a2a6e', '#ff4fa3'] },
+        { n: 'Moonlight', w: 14, pal: ['#0b1220', '#22385c', '#9fe3ff'] },
+        { n: 'Phosphor', w: 12, pal: ['#07120b', '#174a2a', '#7dff9b'] },
+        { n: 'Ember', w: 12, pal: ['#150909', '#5e1d14', '#ff7a3a'] },
+        { n: 'Newsprint', w: 10, pal: ['#efe9dc', '#c9bfa8', '#d23b2a'], inv: 1 },
+        { n: 'Blue hour', w: 8, pal: ['#101828', '#384a74', '#ffb36b'] },
+      ],
+    },
+    {
+      id: 'skin', label: 'Skin ink',
+      options: [
+        { n: 'Porcelain', w: 14, pal: ['#f6e4d6'] },
+        { n: 'Sand', w: 16, pal: ['#f0cfa4'] },
+        { n: 'Honey', w: 16, pal: ['#e0a96d'] },
+        { n: 'Umber', w: 14, pal: ['#b77a4e'] },
+        { n: 'Cocoa', w: 14, pal: ['#8d5a3b'] },
+        { n: 'Ash', w: 8, pal: ['#c9cdd6'] },
+        { n: 'Mint', w: 4, pal: ['#a9f0c8'] },
+      ],
+    },
+    {
+      id: 'face', label: 'Face',
+      // a, b half axes (px), jaw exponent x10, cheek width bias
+      options: [
+        { n: 'Oval', w: 20, f: [50, 66, 20] },
+        { n: 'Round', w: 14, f: [56, 62, 20] },
+        { n: 'Square', w: 14, f: [52, 64, 34] },
+        { n: 'Long', w: 12, f: [46, 72, 22] },
+        { n: 'Heart', w: 12, f: [54, 66, 15] },
+        { n: 'Broad', w: 10, f: [60, 64, 28] },
+        { n: 'Narrow', w: 8, f: [44, 68, 18] },
+      ],
+    },
+    {
+      id: 'eyes', label: 'Eyes',
+      // left glyph run for one eye (mirrored for the other), ink 2 = accent
+      options: [
+        { n: 'Open', w: 18, e: '(o)' },
+        { n: 'Bright', w: 14, e: '(0)' },
+        { n: 'Wide', w: 10, e: '(O)' },
+        { n: 'Almond', w: 14, e: '<o>' },
+        { n: 'Narrow', w: 12, e: '-o-' },
+        { n: 'Closed', w: 10, e: '___' },
+        { n: 'Glee', w: 8, e: '.^.' },
+        { n: 'Side-eye', w: 8, e: '( 0', s: 1 },
+        { n: 'Wink', w: 6, e: '(o)', wink: 1 },
+      ],
+    },
+    {
+      id: 'brows', label: 'Brows',
+      options: [
+        { n: 'Soft', w: 18, b: '~~~', dy: 0 },
+        { n: 'Straight', w: 16, b: '---', dy: 0 },
+        { n: 'Heavy', w: 14, b: '###', dy: 0 },
+        { n: 'Arched', w: 12, b: '/~\\', dy: -1 },
+        { n: 'Angry', w: 10, b: '\\__', dy: 0 },
+        { n: 'Worried', w: 10, b: '__/', dy: 0 },
+        { n: 'Thin', w: 8, b: ',-.', dy: -1 },
+        { n: 'None', w: 4, b: '' },
+      ],
+    },
+    {
+      id: 'nose', label: 'Nose',
+      // length (px), width (px), tip glyphs
+      options: [
+        { n: 'Straight', w: 18, s: [22, 5], t: '_' },
+        { n: 'Button', w: 16, s: [16, 6], t: 'u' },
+        { n: 'Long', w: 12, s: [30, 5], t: '_' },
+        { n: 'Broad', w: 12, s: [22, 10], t: 'o_o' },
+        { n: 'Hooked', w: 10, s: [26, 4], t: ')' },
+        { n: 'Snub', w: 10, s: [14, 7], t: '^' },
+      ],
+    },
+    {
+      id: 'mouth', label: 'Mouth',
+      options: [
+        { n: 'Calm', w: 18, m: '-===-' },
+        { n: 'Smile', w: 16, m: '\\___/' },
+        { n: 'Grin', w: 10, m: '\\###/' },
+        { n: 'Pout', w: 12, m: '(=)' },
+        { n: 'Open', w: 10, m: '(0)' },
+        { n: 'Smirk', w: 12, m: '-__/' },
+        { n: 'Frown', w: 8, m: '/---\\' },
+        { n: 'Whistle', w: 6, m: 'o' },
+        { n: 'Fangs', w: 4, m: '\\v_v/' },
+      ],
+    },
+    {
+      id: 'hair', label: 'Hair',
+      // shape code + texture ramp
+      options: [
+        { n: 'Bald', w: 8, h: 0 },
+        { n: 'Crop', w: 16, h: 1, r: ' .:;+=*#%@' },
+        { n: 'Swept', w: 14, h: 2, r: ' .,/;//%%@' },
+        { n: 'Long', w: 14, h: 3, r: ' .:|||)%%@' },
+        { n: 'Afro', w: 10, h: 4, r: ' .:o&8&%@@' },
+        { n: 'Bun', w: 8, h: 5, r: ' .:;+=*#%@' },
+        { n: 'Mohawk', w: 6, h: 6, r: ' .:|||#%@@' },
+        { n: 'Waves', w: 10, h: 7, r: ' .~~~=~%%@' },
+        { n: 'Buzz', w: 8, h: 8, r: ' .:::;;;;;' },
+      ],
+    },
+    {
+      id: 'hairc', label: 'Hair ink',
+      options: [
+        { n: 'Black', w: 18, pal: ['#4a4652'] },
+        { n: 'Brown', w: 18, pal: ['#8b5a34'] },
+        { n: 'Auburn', w: 12, pal: ['#c4532b'] },
+        { n: 'Blond', w: 12, pal: ['#f2d36b'] },
+        { n: 'Silver', w: 10, pal: ['#d9dde6'] },
+        { n: 'Blue', w: 6, pal: ['#4f8cff'] },
+        { n: 'Pink', w: 6, pal: ['#ff7fc8'] },
+      ],
+    },
+    {
+      id: 'beard', label: 'Facial hair',
+      options: [
+        { n: 'None', w: 50 },
+        { n: 'Stubble', w: 12, fh: 1 },
+        { n: 'Moustache', w: 10, fh: 2 },
+        { n: 'Goatee', w: 8, fh: 3 },
+        { n: 'Full beard', w: 10, fh: 4 },
+        { n: 'Chops', w: 6, fh: 5 },
+      ],
+    },
+    {
+      id: 'glasses', label: 'Glasses',
+      options: [
+        { n: 'None', w: 76 },
+        { n: 'Round', w: 12, g: '(   )' },
+        { n: 'Square', w: 12, g: '[   ]' },
+        { n: 'Shades', w: 10, g: '[@@@]' },
+        { n: 'Visor', w: 6, g: '=====' },
+        { n: 'Monocle', w: 6, g: '(   )', one: 1 },
+      ],
+    },
+    {
+      id: 'hat', label: 'Headwear',
+      options: [
+        { n: 'None', w: 54 },
+        { n: 'Beanie', w: 10, hw: 1 },
+        { n: 'Cap', w: 8, hw: 2 },
+        { n: 'Wide brim', w: 6, hw: 3 },
+        { n: 'Headband', w: 8, hw: 4 },
+        { n: 'Hood', w: 8, hw: 5 },
+        { n: 'Halo', w: 4, hw: 6 },
+      ],
+    },
+    {
+      id: 'jewel', label: 'Earrings & neck',
+      options: [
+        { n: 'None', w: 44 },
+        { n: 'Studs', w: 14, j: 1 },
+        { n: 'Hoops', w: 12, j: 2 },
+        { n: 'Drops', w: 10, j: 3 },
+        { n: 'Chain', w: 10, j: 4 },
+        { n: 'Pendant', w: 10, j: 5 },
+      ],
+    },
+    {
+      id: 'top', label: 'Clothing',
+      // collar code, cloth ink, texture ramp
+      options: [
+        { n: 'Crew', w: 16, k: 1, pal: ['#7f9bd1'], r: ' .:-+=*#%@' },
+        { n: 'V-neck', w: 14, k: 2, pal: ['#d26a5a'], r: ' .:-+=*#%@' },
+        { n: 'Turtleneck', w: 12, k: 3, pal: ['#d9c38c'], r: ' .:=====%@' },
+        { n: 'Shirt & collar', w: 12, k: 4, pal: ['#e9ecef'], r: ' .:-+=*#%@' },
+        { n: 'Hoodie', w: 12, k: 5, pal: ['#8a8f99'], r: ' .:-+=*#%@' },
+        { n: 'Jacket', w: 10, k: 6, pal: ['#5f7a5a'], r: ' .:-+=*#%@' },
+        { n: 'Stripes', w: 10, k: 7, pal: ['#f0f0f0'], r: ' .:-+=*#%@' },
+        { n: 'Knit', w: 8, k: 8, pal: ['#c98a4b'], r: ' .:xxx*#%@' },
+      ],
+    },
+    {
+      id: 'bg', label: 'Background',
+      options: [
+        { n: 'Dark', w: 16, bg: 0 },
+        { n: 'Glow', w: 18, bg: 1 },
+        { n: 'Rays', w: 10, bg: 2 },
+        { n: 'Scanlines', w: 10, bg: 3 },
+        { n: 'Rain', w: 10, bg: 4 },
+        { n: 'Stars', w: 8, bg: 5 },
+        { n: 'Bulb', w: 10, bg: 6 },
+        { n: 'Floor fade', w: 8, bg: 7 },
+      ],
+    },
+  ];
+
+  const clashes = [
+    { if: ['hat', ['Hood', 'Beanie', 'Wide brim', 'Cap']], set: ['hair', 'Crop'], from: ['Afro', 'Bun', 'Mohawk'] },
+    { if: ['hat', ['Hood']], set: ['top', 'Hoodie'], from: ['Turtleneck', 'Shirt & collar', 'Jacket', 'Stripes', 'Knit'] },
+    { if: ['top', ['Turtleneck', 'Hoodie']], set: ['jewel', 'Studs'], from: ['Chain', 'Pendant'] },
+    { if: ['glasses', ['Shades', 'Visor']], set: ['eyes', 'Open'], from: ['Wink', 'Side-eye'] },
+    { if: ['beard', ['Full beard']], set: ['mouth', 'Calm'], from: ['Fangs', 'Grin', 'Open'] },
+  ];
+
+  // ---------- composition ----------
+  function compose(t, hex, { makeGrid, words }) {
+    const G = makeGrid(COLS, ROWS);
+    const inv = !!t.scheme.inv;
+    // ink indices: 0 paper, 1 background, 2 accent, 3 skin, 4 hair, 5 cloth
+    const pal = [t.scheme.pal[0], t.scheme.pal[1], t.scheme.pal[2], t.skin.pal[0], t.hairc.pal[0], t.top.pal[0]];
+    if (inv) {
+      // newsprint: inks become dark versions so density still reads as shadow
+      pal[3] = '#3a2a22'; pal[4] = '#1d1a1a'; pal[5] = '#2b3a55';
+    }
+    const [a, b, nn] = t.face.f;
+    const n = nn / 10;
+    const cx = 120, cy = 110;
+    let [lx, ly, lz] = t.light.L;
+    const ll = Math.hypot(lx, ly, lz);
+    lx /= ll; ly /= ll; lz /= ll;
+    const rim = lz < 0;
+    const lit = (nx, ny, nz) => {
+      if (rim) {
+        // back light: bright on the silhouette edge facing the lamp
+        const edge = 1 - nz;
+        return 0.06 + 1.4 * Math.max(0, nx * lx + ny * ly) * Math.sqrt(edge) * edge + 0.18 * nz;
+      }
+      return 0.03 + 1.0 * Math.max(0, nx * lx + ny * ly + nz * lz);
+    };
+    const hairS = t.hair.h;
+    const hw = t.hat.hw || 0;
+    const eyeY = cy - 6;
+    const eyeDX = Math.round(a * 0.44);
+    const mouthY = cy + Math.round(b * 0.55);
+    const noseLen = t.nose.s[0];
+    const chinY = cy + b;
+    const sideOfShadow = lx > 0.2 ? -1 : lx < -0.2 ? 1 : 1;
+
+    // per-cell layer evaluation: returns [ink, level, ramp]
+    const tone = new Float32Array(COLS * ROWS);
+    const inkA = new Uint8Array(COLS * ROWS);
+    const rampA = new Array(COLS * ROWS).fill(RAMP);
+    const set = (i, ink, v, ramp) => { tone[i] = v; inkA[i] = ink; rampA[i] = ramp || RAMP; };
+
+    const headIn = (x, y) => {
+      if (y < cy) return ell(x, y, cx, cy, a, b);
+      return se(x, y, cx, cy, a, b, n);
+    };
+    const headN = (x, y) => {
+      const dx = (x - cx) / a, dy = (y - cy) / b;
+      const r = Math.min(1, dx * dx + dy * dy);
+      return [dx, dy, Math.sqrt(1 - r)];
+    };
+    const sphereLit = (x, y, ox, oy, ra, rb) => {
+      const dx = (x - ox) / ra, dy = (y - oy) / rb;
+      const r = Math.min(1, dx * dx + dy * dy);
+      return lit(dx, dy, Math.sqrt(1 - r));
+    };
+
+    // hair regions
+    const capIn = (x, y) => {
+      // a cap hugging the skull, a bit larger than the head, above the hairline
+      const hl = cy - b * (hairS === 8 ? 0.5 : 0.42);
+      if (y > hl + (hairS === 2 ? (x - cx) * -0.35 + 4 : 0)) return false;
+      return ell(x, y, cx, cy - 4, a * 1.1, b * 1.06) <= 1;
+    };
+    const backHairIn = (x, y) => {
+      if (hairS === 3) {
+        // long: curtains to the shoulders
+        return y > cy - b * 0.6 && y < cy + b * 1.25 && Math.abs(x - cx) < a * 1.22 && ell(x, y, cx, cy - 6, a * 1.25, b * 1.6) <= 1;
+      }
+      if (hairS === 4) return ell(x, y, cx, cy - b * 0.25, a * 1.75, b * 1.3) <= 1;
+      if (hairS === 5) return ell(x, y, cx, cy - b * 1.12, a * 0.42, b * 0.3) <= 1;
+      if (hairS === 6) return Math.abs(x - cx) < a * 0.2 && y > cy - b * 1.45 && y < cy - b * 0.4;
+      if (hairS === 7) return y > cy - b * 0.6 && y < cy + b * 0.75 && ell(x, y, cx, cy - 2, a * 1.3, b * 1.2) <= 1;
+      return false;
+    };
+    const frontHairIn = (x, y) => hairS > 0 && hairS !== 4 && capIn(x, y);
+
+    // body
+    const neckIn = (x, y) => Math.abs(x - cx) < a * 0.42 && y > cy + b * 0.5 && y < 232;
+    const bodyTop = Math.min(cy + b + 18, 214);
+    const bodyIn = (x, y) => y > bodyTop - 30 && se(x, y, cx, H + 34, 112, H + 34 - bodyTop, 2.6) <= 1;
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const x = c * CW + 3, y = r * CH + 4;
+        const i = r * COLS + c;
+        // background
+        let v = 0;
+        const bg = t.bg.bg;
+        if (bg === 1) v = 0.5 * Math.max(0, 1 - Math.hypot(x - cx, (y - cy) * 0.9) / 150);
+        if (bg === 2) { const ang = Math.atan2(y - cy, x - cx); v = Math.sin(ang * 12) > 0.6 ? 0.28 : 0.04; }
+        if (bg === 3) v = r % 2 ? 0.22 : 0;
+        if (bg === 4) v = (c * 3 + r * 5) % 11 === 0 ? 0.4 : 0;
+        if (bg === 5) v = ((c * 73856093) ^ (r * 19349663)) % 37 === 0 ? 0.55 : 0;
+        if (bg === 6) { const bx = cx + lx * 150, by = cy + ly * 120; v = 0.9 * Math.max(0, 1 - Math.hypot(x - bx, y - by) / 70) ** 1.5; }
+        if (bg === 7) v = 0.45 * clamp((y - 150) / 122, 0, 1);
+        set(i, 1, v);
+
+        // hood / halo behind
+        if (hw === 5 && ell(x, y, cx, cy - 4, a * 1.45, b * 1.35) <= 1 && y < bodyTop + 10) set(i, 5, sphereLit(x, y, cx, cy - 4, a * 1.45, b * 1.35) * 0.8);
+        if (hw === 6) { const d = ell(x, y, cx, cy - b * 1.05, a * 0.9, b * 0.22); if (d <= 1 && d >= 0.45) set(i, 2, 0.95); }
+        // back hair
+        if (backHairIn(x, y)) {
+          const v2 = hairS === 4 ? sphereLit(x, y, cx, cy - b * 0.25, a * 1.75, b * 1.3) : sphereLit(x, y, cx, cy - 6, a * 1.25, b * 1.3);
+          set(i, 4, v2, t.hair.r);
+        }
+        // body + clothing
+        if (bodyIn(x, y)) {
+          const dx = (x - cx) / 112, dy = (y - (H + 34)) / (H + 34 - bodyTop);
+          let v2 = lit(dx, dy * 0.6, Math.sqrt(Math.max(0, 1 - dx * dx - dy * dy * 0.36)));
+          let ink = 5;
+          const k = t.top.k;
+          const ax = Math.abs(x - cx);
+          if (k === 2 && y - bodyTop < 52 - ax * 1.6 && ax < a * 0.55) { ink = 3; v2 *= 0.75; }
+          if (k === 4) { if (ax < 30 && y - bodyTop < 18 - Math.abs(ax - 15)) v2 = 0.95; if (ax < 3) v2 = 0.2; }
+          if (k === 6) { if (Math.abs(ax - (34 - (y - bodyTop) * 0.35)) < 5) v2 *= 0.35; if (ax < 10 && y - bodyTop < 50) { ink = 3; v2 *= 0.6; } }
+          if (k === 7) v2 = Math.floor((y - bodyTop) / 16) % 2 ? v2 * 0.35 : v2;
+          if (k === 5 && ax < a * 0.9 && y < bodyTop + 14) v2 = 0.25;
+          set(i, ink, v2 * 0.55, t.top.r);
+        }
+        // neck (shadowed under the jaw)
+        if (neckIn(x, y) && !(t.top.k === 3 && y > cy + b - 4)) {
+          const sh = clamp((y - chinY) / 30, 0, 1);
+          set(i, 3, (0.2 + 0.5 * sh) * sphereLit(x, y, cx, y, a * 0.42, 40));
+        }
+        if (t.top.k === 3 && neckIn(x, y) && y > cy + b - 4) set(i, 5, sphereLit(x, y, cx, y, a * 0.45, 40), t.top.r);
+        // ears
+        const earY = eyeY + 10;
+        for (const s of [-1, 1]) {
+          if (ell(x, y, cx + s * a, earY, 7, 13) <= 1) set(i, 3, sphereLit(x, y, cx + s * a, earY, 7, 13) * 0.9);
+        }
+        // head
+        if (headIn(x, y) <= 1) {
+          const [nx, ny, nz] = headN(x, y);
+          let v2 = lit(nx, ny * 0.8, nz);
+          // eye sockets
+          for (const s of [-1, 1]) if (ell(x, y, cx + s * eyeDX, eyeY - 1, 15, 8) <= 1) v2 *= 0.3;
+          // nose: shadow on the side away from the lamp, bright ridge
+          const ndx = x - cx;
+          if (y > eyeY + 2 && y < eyeY + noseLen + 4) {
+            if (ndx * sideOfShadow > 1 && ndx * sideOfShadow < 7 + t.nose.s[1] * 0.4) v2 *= 0.45;
+            else if (Math.abs(ndx) <= 3) v2 = Math.min(1, v2 * 1.25 + 0.08);
+          }
+          // under-nose and lower-lip shadow
+          if (Math.abs(ndx) < 14 && y > eyeY + noseLen + 4 && y < eyeY + noseLen + 10) v2 *= 0.7;
+          if (Math.abs(ndx) < 16 && y > mouthY + 6 && y < mouthY + 13) v2 *= 0.6;
+          set(i, 3, v2);
+          // facial hair
+          const fh = t.beard.fh || 0;
+          const lowFace = y > cy + b * 0.18;
+          if (fh === 1 && lowFace && (c + r) % 2 === 0 && !(Math.abs(ndx) < 16 && Math.abs(y - mouthY) < 6)) set(i, 4, 0.35, ' .,,,,::::');
+          if (fh === 2 && Math.abs(ndx) < 20 && y > mouthY - 12 && y < mouthY - 1) set(i, 4, sphereLit(x, y, cx, cy, a, b), t.hair.r);
+          if (fh === 3 && Math.abs(ndx) < 13 && y > mouthY + 6) set(i, 4, sphereLit(x, y, cx, cy, a, b), t.hair.r);
+          if (fh === 4 && y > eyeY + 18 && !(Math.abs(ndx) < 14 && y > mouthY - 4 && y < mouthY + 6)) set(i, 4, sphereLit(x, y, cx, cy, a, b), t.hair.r);
+          if (fh === 5 && Math.abs(ndx) > a * 0.62 && y > eyeY + 4) set(i, 4, sphereLit(x, y, cx, cy, a, b), t.hair.r);
+        }
+        if ((t.beard.fh === 4) && y > chinY - 4 && y < chinY + 14 && Math.abs(x - cx) < a * 0.7 - (y - chinY)) set(i, 4, sphereLit(x, y, cx, cy, a, b) * 0.8, t.hair.r);
+        // front hair
+        if (frontHairIn(x, y)) {
+          if (!(hairS === 6 && Math.abs(x - cx) > a * 0.22)) set(i, 4, sphereLit(x, y, cx, cy - 4, a * 1.1, b * 1.06), t.hair.r);
+          else set(i, 4, 0.16, ' .:::::::');
+        }
+        if (hairS === 6 && backHairIn(x, y)) set(i, 4, sphereLit(x, y, cx, cy - b, a * 0.3, b * 0.6), t.hair.r);
+        if (hairS === 5 && backHairIn(x, y)) set(i, 4, sphereLit(x, y, cx, cy - b * 1.12, a * 0.42, b * 0.3), t.hair.r);
+        // headwear
+        if (hw === 1 && ell(x, y, cx, cy - 6, a * 1.12, b * 1.1) <= 1 && y < cy - b * 0.4) {
+          const band = y > cy - b * 0.62;
+          set(i, 5, sphereLit(x, y, cx, cy - 6, a * 1.12, b * 1.1) * (band ? 0.8 : 1), band ? ' .:||||||#' : t.top.r);
+        }
+        if (hw === 1 && ell(x, y, cx, cy - b * 1.16, 9, 7) <= 1) set(i, 2, 0.8);
+        if (hw === 2) {
+          if (ell(x, y, cx, cy - 8, a * 1.1, b * 1.02) <= 1 && y < cy - b * 0.45) set(i, 2, sphereLit(x, y, cx, cy - 8, a * 1.1, b * 1.02));
+          const bx = sideOfShadow > 0 ? -1 : 1;
+          if (y > cy - b * 0.5 && y < cy - b * 0.5 + 8 && (x - cx) * bx > -a * 1.05 && (x - cx) * bx < a * 1.9) set(i, 2, 0.5, ' .:======');
+        }
+        if (hw === 3) {
+          if (ell(x, y, cx, cy - b * 0.55, a * 2.1, 9) <= 1) set(i, 5, 0.55);
+          if (ell(x, y, cx, cy - b * 0.6, a * 1.0, b * 0.75) <= 1 && y < cy - b * 0.55) set(i, 5, sphereLit(x, y, cx, cy - b * 0.6, a, b * 0.75));
+          if (Math.abs(y - (cy - b * 0.66)) < 4 && Math.abs(x - cx) < a) set(i, 2, 0.8);
+        }
+        if (hw === 4 && Math.abs(y - (cy - b * 0.5)) < 5 && headIn(x, y) <= 1.18) set(i, 2, 0.9, ' .:=======');
+        if (hw === 5 && ell(x, y, cx, cy - 4, a * 1.45, b * 1.35) <= 1 && ell(x, y, cx, cy - 4, a * 1.12, b * 1.12) > 1 && y < cy + b * 0.7) set(i, 5, sphereLit(x, y, cx, cy - 4, a * 1.45, b * 1.35) * 0.8, t.top.r);
+      }
+    }
+
+    // tone -> glyphs
+    for (let i = 0; i < COLS * ROWS; i++) {
+      const ramp = rampA[i];
+      let v = clamp(tone[i], 0, 1);
+      if (inkA[i] !== 1) v = Math.pow(v, inkA[i] === 3 ? 0.62 : 0.8); // lift mid tones on the figure
+      if (inv && inkA[i] !== 1 && inkA[i] !== 2) v = 0.92 - v * 0.85; // newsprint: density = shadow
+      let lvl = Math.round(v * 9);
+      G.ch[i] = ramp[lvl] === ' ' ? ' ' : ramp[lvl];
+      G.ink[i] = inkA[i];
+    }
+
+    // ---------- glyph overlays ----------
+    const cellX = (x) => Math.floor(x / CW), cellY = (y) => Math.floor(y / CH);
+    const MIR = { '(': ')', ')': '(', '<': '>', '>': '<', '/': '\\', '\\': '/', '[': ']', ']': '[', ',': '.', '.': ',' };
+    const mirror = (s) => s.split('').reverse().map((ch) => MIR[ch] || ch).join('');
+    const write = (c, r, s, ink) => { for (let k = 0; k < s.length; k++) if (s[k] !== ' ') G.put(c + k, r, s[k], ink); };
+    const er = cellY(eyeY);
+    const lc = cellX(cx - eyeDX), rc = cellX(cx + eyeDX);
+    // brows
+    if (t.brows.b) {
+      const br = er - 1 + (t.brows.dy || 0);
+      write(lc - 1, br, t.brows.b, 4);
+      write(rc - 1, br, mirror(t.brows.b), 4);
+    }
+    // eyes
+    const eyeInk = inv ? 2 : 2;
+    let le = t.eyes.e, re = t.eyes.s ? t.eyes.e : mirror(t.eyes.e);
+    if (t.eyes.wink) re = '>-<'.slice(0, 3);
+    // a dark gap either side of each eye so it pops at thumbnail size
+    for (const c of [lc - 2, lc + 2, rc - 2, rc + 2]) G.put(c, er, ' ', 0);
+    write(lc - 1, er, le, eyeInk);
+    write(rc - 1, er, re, eyeInk);
+    // nose tip
+    const nr = cellY(eyeY + noseLen + 2);
+    const tip = t.nose.t;
+    write(cellX(cx) - Math.floor(tip.length / 2), nr, tip, 3);
+    // mouth
+    const mr = cellY(mouthY);
+    const m = t.mouth.m;
+    if (!(t.beard.fh === 4 && false)) write(cellX(cx) - Math.floor(m.length / 2), mr, m, 2);
+    // glasses
+    if (t.glasses.g) {
+      const g = t.glasses.g;
+      const gi = 2;
+      if (t.glasses.one) write(rc - 2, er, g, gi);
+      else {
+        write(lc - 2, er, g, gi);
+        write(rc - 2, er, mirror(g), gi);
+        for (let c = lc + 3; c <= rc - 3; c++) G.put(c, er, '-', gi);
+        G.put(lc - 3, er, '-', gi); G.put(rc + 3, er, '-', gi);
+      }
+    }
+    // earrings / neck
+    const j = t.jewel.j || 0;
+    const ecl = cellX(cx - a - 1), ecr = cellX(cx + a + 1), ery = cellY(eyeY + 26);
+    if (j === 1) { G.put(ecl, ery, '*', 2); G.put(ecr, ery, '*', 2); }
+    if (j === 2) { G.put(ecl, ery, 'O', 2); G.put(ecr, ery, 'O', 2); }
+    if (j === 3) { G.put(ecl, ery, '|', 2); G.put(ecr, ery, '|', 2); G.put(ecl, ery + 1, 'v', 2); G.put(ecr, ery + 1, 'v', 2); }
+    if (j === 4 || j === 5) {
+      const top = cellY(bodyTop) - 1;
+      for (let c = -4; c <= 4; c++) G.put(cellX(cx) + c, top + Math.round((c * c) / 6), c % 2 ? '-' : 'o', 2);
+      if (j === 5) { G.put(cellX(cx), top + 3, 'v', 2); G.put(cellX(cx), top + 4, '0', 2); }
+    }
+    return { grid: G, pal };
+  }
+
+  return {
+    name: 'Lamplight',
+    tagline: 'shaded density-ramp ASCII',
+    idea:
+      'Each sitter is a few simple solids lit by one lamp in a dark room; the brightness of every cell picks a glyph from a ramp that runs from a dot to an @, so the face gets real light, shadow and a nose that casts one. The lamp itself is a trait (left, right, above, below, front, or a rim light behind), so the same face can look warm, stern or spooky.',
+    font: { w: 6, h: 8, gw: 5, gh: 7, glyphs, textSize: 9.6 },
+    glyphNote: 'ramp " .:-+=*#%@" (9 glyphs, coverage 2..22 px, strictly rising) + 24 texture/feature glyphs, 5 x 7 in a 6 x 8 cell',
+    colourNote: '6 per portrait (paper, background, accent, skin, hair, cloth); 7 rooms x 3 + 7 skins + 7 hair + 8 cloth = 43 colours',
+    renderNote: 'per cell: evaluate ~10 solids (integer superellipse tests), Lambert light from the lamp vector, level 0..9 -> ramp glyph; then glyph overlays for brows, eyes, nose tip, mouth, glasses, jewellery',
+    cols: COLS, rows: ROWS,
+    sheetPal: ['#16110c', '#ffcf5a'],
+    slots, clashes, compose,
+  };
+})());
+
+</script>
+<script>
+// Direction C: Stipple
+// Braille-dot portraits. The picture is painted on a dot lattice (2 x 4 dots
+// per cell), shaded with a different screen per material (Bayer for skin,
+// diagonal lines for hair, rows for cloth, clustered dots for the backdrop),
+// then every cell becomes one of the 256 braille patterns in a single ink.
+//
+// Grid 42 x 25 cells = 84 x 100 dots; cell 6 x 12 px -> 252 x 300 px.
+// Feature stamps are dot strings: '#' dot on, ' ' dot forced off, '.' keep.
+ASCII.register('stipple', (() => {
+  const COLS = 42, ROWS = 25, DX = COLS * 2, DY = ROWS * 4;
+
+  // braille: code = 0x2800 + bits; dot order 1 2 3 7 down the left column,
+  // 4 5 6 8 down the right. Each dot is 2 x 2 px on a 3 px pitch.
+  const BIT = [[0, 0, 0], [0, 1, 1], [0, 2, 2], [1, 0, 3], [1, 1, 4], [1, 2, 5], [0, 3, 6], [1, 3, 7]];
+  const brailleBits = (ch) => {
+    const v = ch.charCodeAt(0) - 0x2800;
+    const rows = Array.from({ length: 12 }, () => new Array(6).fill(0));
+    for (const [dx, dy, bit] of BIT) {
+      if (!(v >> bit & 1)) continue;
+      const x = 1 + dx * 3, y = 1 + dy * 3;
+      rows[y][x] = rows[y][x + 1] = rows[y + 1][x] = rows[y + 1][x + 1] = 1;
+    }
+    return rows;
+  };
+
+  // ---------- screens: threshold in [0,1) per dot ----------
+  const B4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const SCREENS = {
+    bayer: (x, y) => (B4[(y & 3) * 4 + (x & 3)] + 0.5) / 16,
+    diag: (x, y) => (((x + y) % 4) + 0.5) / 4 * 0.9 + (B4[(y & 3) * 4 + (x & 3)] / 16) * 0.1,
+    rows: (x, y) => ((y % 3) + 0.5) / 3 * 0.85 + (B4[(y & 3) * 4 + (x & 3)] / 16) * 0.15,
+    cluster: (x, y) => {
+      const u = (x % 4) - 1.5, v = (y % 4) - 1.5;
+      return Math.min(0.999, (u * u + v * v) / 4.6);
+    },
+  };
+
+  const ell = (x, y, cx, cy, a, b) => ((x - cx) / a) ** 2 + ((y - cy) / b) ** 2;
+  const se = (x, y, cx, cy, a, b, n) => Math.pow(Math.abs((x - cx) / a), n) + Math.pow(Math.abs((y - cy) / b), n);
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+  const slots = [
+    {
+      id: 'scheme', label: 'Screen',
+      // paper, backdrop ink, accent ink
+      options: [
+        { n: 'Terminal', w: 18, pal: ['#0a0f0c', '#1f5a3a', '#b6ff6a'] },
+        { n: 'Night print', w: 16, pal: ['#0d0f1c', '#30366b', '#ffd34f'] },
+        { n: 'Newspaper', w: 14, pal: ['#efeadf', '#b7ad9a', '#d8332a'], light: 1 },
+        { n: 'Cyanotype', w: 12, pal: ['#f1f3f7', '#8fb0d8', '#1d3f8f'], light: 1 },
+        { n: 'Arcade', w: 12, pal: ['#120818', '#5b1f6a', '#36f2ff'] },
+        { n: 'Rust', w: 10, pal: ['#170c08', '#6b2e16', '#ffb35c'] },
+        { n: 'Pastel', w: 8, pal: ['#fbeee6', '#f2b8c6', '#3a6ff0'], light: 1 },
+      ],
+    },
+    {
+      id: 'bg', label: 'Backdrop',
+      options: [
+        { n: 'Plain', w: 16, bg: 0 },
+        { n: 'Halftone', w: 16, bg: 1 },
+        { n: 'Sunburst', w: 12, bg: 2 },
+        { n: 'Rings', w: 10, bg: 3 },
+        { n: 'Stripes', w: 10, bg: 4 },
+        { n: 'Checks', w: 8, bg: 5 },
+        { n: 'Fade', w: 12, bg: 6 },
+        { n: 'Confetti', w: 6, bg: 7 },
+      ],
+    },
+    {
+      id: 'turn', label: 'Pose',
+      options: [
+        { n: 'Front', w: 40, tt: 0 },
+        { n: 'Three-quarter left', w: 30, tt: -1 },
+        { n: 'Three-quarter right', w: 30, tt: 1 },
+      ],
+    },
+    {
+      id: 'face', label: 'Face',
+      // half axes in dots x10, jaw exponent x10
+      options: [
+        { n: 'Oval', w: 20, f: [170, 220, 20] },
+        { n: 'Round', w: 14, f: [190, 205, 20] },
+        { n: 'Square', w: 14, f: [178, 212, 32] },
+        { n: 'Long', w: 12, f: [155, 240, 22] },
+        { n: 'Heart', w: 12, f: [185, 220, 15] },
+        { n: 'Broad', w: 10, f: [200, 212, 27] },
+        { n: 'Narrow', w: 8, f: [150, 222, 18] },
+      ],
+    },
+    {
+      id: 'skin', label: 'Skin ink',
+      options: [
+        { n: 'Pale', w: 14, pal: ['#f7dcc8', '#7a4b3a'] },
+        { n: 'Peach', w: 16, pal: ['#f2b98f', '#7d3f25'] },
+        { n: 'Tan', w: 16, pal: ['#d99a62', '#5e3016'] },
+        { n: 'Brown', w: 14, pal: ['#a8673d', '#3f1f0f'] },
+        { n: 'Deep', w: 14, pal: ['#7a4528', '#2a1408'] },
+        { n: 'Alien', w: 4, pal: ['#8ff0c0', '#1d5a3f'] },
+      ],
+    },
+    {
+      id: 'eyes', label: 'Eyes',
+      options: [
+        { n: 'Round', w: 18, s: [' ###### ', '##    ##', '#  ##  #', '##    ##', ' ###### '] },
+        { n: 'Almond', w: 16, s: ['   ####   ', ' ##    ## ', '#   ##   #', ' ##    ## ', '   ####   '] },
+        { n: 'Wide', w: 10, s: [' ###### ', '#      #', '#  ##  #', '#  ##  #', '#      #', ' ###### '] },
+        { n: 'Lidded', w: 14, s: ['########', '#  ##  #', ' ###### '] },
+        { n: 'Beady', w: 12, s: ['  ##  ', ' #### ', '  ##  '] },
+        { n: 'Smiling', w: 10, s: ['  ####  ', ' #    # ', '#      #'] },
+        { n: 'Shut', w: 8, s: ['        ', '########', ' ###### '] },
+        { n: 'Starry', w: 6, s: ['   #   ', ' # # # ', '  ###  ', '#######', '  ###  ', ' # # # ', '   #   '] },
+        { n: 'Wink', w: 6, s: [' ###### ', '##    ##', '#  ##  #', '##    ##', ' ###### '], wink: 1 },
+      ],
+    },
+    {
+      id: 'brows', label: 'Brows',
+      options: [
+        { n: 'Soft', w: 18, s: ['  ####  ', '##    ##'] },
+        { n: 'Straight', w: 16, s: ['########'] },
+        { n: 'Thick', w: 12, s: [' ###### ', '########'] },
+        { n: 'Angry', w: 12, s: ['###     ', '  ###   ', '     ###'] },
+        { n: 'Worried', w: 10, s: ['     ###', '  ###   ', '###     '] },
+        { n: 'Arched', w: 10, s: ['   ##   ', ' ##  ## ', '#      #'] },
+        { n: 'None', w: 6, s: [] },
+      ],
+    },
+    {
+      id: 'nose', label: 'Nose',
+      // stamps drawn for a face turned to the right; mirrored for the left
+      options: [
+        { n: 'Line', w: 18, s: ['  #  ', '  #  ', '  #  ', '  ## ', '##  #'] },
+        { n: 'Button', w: 16, s: [' ### ', '#   #', ' # # '] },
+        { n: 'Long', w: 12, s: ['  #  ', '  #  ', '  #  ', '  #  ', '  ## ', '##  #'] },
+        { n: 'Broad', w: 12, s: ['  #    ', '  #    ', '##  ## ', '#  #  #', ' ## ## '] },
+        { n: 'Pointed', w: 10, s: [' #   ', '  #  ', '   # ', '    #', '  ## '] },
+        { n: 'Nostrils', w: 10, s: ['##  ##'] },
+      ],
+    },
+    {
+      id: 'mouth', label: 'Mouth',
+      options: [
+        { n: 'Calm', w: 18, s: ['##########'] },
+        { n: 'Smile', w: 16, s: ['#        #', ' ######## '] },
+        { n: 'Grin', w: 10, s: ['##########', '#        #', ' ######## '] },
+        { n: 'Pout', w: 12, s: ['  ##  ', ' #### ', '  ##  '] },
+        { n: 'Open', w: 10, s: ['  ####  ', ' #    # ', ' #    # ', '  ####  '] },
+        { n: 'Smirk', w: 12, s: ['        #', '####### '] },
+        { n: 'Frown', w: 8, s: [' ######## ', '#        #'] },
+        { n: 'Lipstick', w: 10, s: [' ## ## ', '#######', ' ##### '], ink: 2 },
+      ],
+    },
+    {
+      id: 'hair', label: 'Hair',
+      options: [
+        { n: 'Bald', w: 8, h: 0 },
+        { n: 'Crop', w: 16, h: 1 },
+        { n: 'Side part', w: 14, h: 2 },
+        { n: 'Long', w: 14, h: 3 },
+        { n: 'Afro', w: 10, h: 4 },
+        { n: 'Bun', w: 8, h: 5 },
+        { n: 'Mohawk', w: 6, h: 6 },
+        { n: 'Bob', w: 10, h: 7 },
+        { n: 'Buzz', w: 8, h: 8 },
+        { n: 'Pigtails', w: 6, h: 9 },
+      ],
+    },
+    {
+      id: 'hairc', label: 'Hair ink',
+      options: [
+        { n: 'Ink', w: 18, pal: ['#3b3b4a', '#c9c9d6'] },
+        { n: 'Chestnut', w: 18, pal: ['#8a4d2a', '#e0a070'] },
+        { n: 'Copper', w: 12, pal: ['#d0612b', '#ffb070'] },
+        { n: 'Straw', w: 12, pal: ['#e8c45a', '#fff0b0'] },
+        { n: 'Snow', w: 10, pal: ['#e4e6ee', '#ffffff'] },
+        { n: 'Teal', w: 6, pal: ['#2bb3a3', '#8af0e0'] },
+        { n: 'Violet', w: 6, pal: ['#9a5cff', '#d8b8ff'] },
+      ],
+    },
+    {
+      id: 'beard', label: 'Facial hair',
+      options: [
+        { n: 'None', w: 52 },
+        { n: 'Stubble', w: 12, fh: 1 },
+        { n: 'Moustache', w: 10, fh: 2 },
+        { n: 'Goatee', w: 8, fh: 3 },
+        { n: 'Full beard', w: 10, fh: 4 },
+        { n: 'Sideburns', w: 6, fh: 5 },
+      ],
+    },
+    {
+      id: 'glasses', label: 'Glasses',
+      options: [
+        { n: 'None', w: 80 },
+        { n: 'Round', w: 12, g: 1 },
+        { n: 'Square', w: 12, g: 2 },
+        { n: 'Shades', w: 10, g: 3 },
+        { n: 'Visor', w: 6, g: 4 },
+        { n: 'Monocle', w: 6, g: 5 },
+      ],
+    },
+    {
+      id: 'hat', label: 'Headwear',
+      options: [
+        { n: 'None', w: 54 },
+        { n: 'Beanie', w: 10, hw: 1 },
+        { n: 'Cap', w: 8, hw: 2 },
+        { n: 'Beret', w: 6, hw: 3 },
+        { n: 'Headphones', w: 8, hw: 4 },
+        { n: 'Hood', w: 8, hw: 5 },
+        { n: 'Flower', w: 4, hw: 6 },
+      ],
+    },
+    {
+      id: 'jewel', label: 'Earrings & neck',
+      options: [
+        { n: 'None', w: 46 },
+        { n: 'Studs', w: 14, j: 1 },
+        { n: 'Hoops', w: 12, j: 2 },
+        { n: 'Chain', w: 10, j: 3 },
+        { n: 'Pearls', w: 8, j: 4 },
+        { n: 'Bolt', w: 6, j: 5 },
+      ],
+    },
+    {
+      id: 'top', label: 'Clothing',
+      // collar code + cloth ink (light, dark)
+      options: [
+        { n: 'Crew', w: 16, k: 1, pal: ['#6f8fd8', '#2a3a70'] },
+        { n: 'V-neck', w: 14, k: 2, pal: ['#e0605a', '#6a1f1c'] },
+        { n: 'Turtleneck', w: 12, k: 3, pal: ['#e6cf86', '#6a5a24'] },
+        { n: 'Collar', w: 12, k: 4, pal: ['#f2f2f2', '#7a8090'] },
+        { n: 'Hoodie', w: 12, k: 5, pal: ['#9aa0ab', '#3c4048'] },
+        { n: 'Jacket', w: 10, k: 6, pal: ['#76a06a', '#2a4424'] },
+        { n: 'Stripes', w: 10, k: 7, pal: ['#f4f4f4', '#3a3a4a'] },
+        { n: 'Overalls', w: 8, k: 8, pal: ['#5b8bd0', '#20365e'] },
+      ],
+    },
+  ];
+
+  const clashes = [
+    { if: ['hat', ['Hood', 'Beanie', 'Cap', 'Beret']], set: ['hair', 'Crop'], from: ['Afro', 'Bun', 'Mohawk', 'Pigtails'] },
+    { if: ['hat', ['Hood']], set: ['top', 'Hoodie'], from: ['Turtleneck', 'Collar', 'Jacket', 'Stripes', 'Overalls'] },
+    { if: ['top', ['Turtleneck']], set: ['jewel', 'Studs'], from: ['Chain', 'Pearls'] },
+    { if: ['glasses', ['Shades', 'Visor']], set: ['eyes', 'Round'], from: ['Wink', 'Starry'] },
+    { if: ['beard', ['Full beard', 'Moustache']], set: ['mouth', 'Calm'], from: ['Lipstick', 'Pout'] },
+  ];
+
+  // ---------- composition ----------
+  // dot layers (z order; ink per layer)
+  const L = { BG: 1, BACKHAIR: 2, BODY: 3, NECK: 4, EAR: 5, HEAD: 6, BEARD: 7, HAIR: 8, HAT: 9, FEAT: 10, ACC: 11 };
+
+  function compose(t, hex, { makeGrid, words }) {
+    const light = !!t.scheme.light;
+    // inks: 0 paper, 1 backdrop, 2 accent, 3 skin, 4 skin shade, 5 hair, 6 hair hi, 7 cloth, 8 cloth dark
+    const pal = [t.scheme.pal[0], t.scheme.pal[1], t.scheme.pal[2], t.skin.pal[0], t.skin.pal[1], t.hairc.pal[0], t.hairc.pal[1], t.top.pal[0], t.top.pal[1]];
+    if (light) {
+      // on light paper the "shade" inks carry the drawing
+      pal[3] = t.skin.pal[1]; pal[5] = t.hairc.pal[0] === '#e4e6ee' ? '#8a8fa0' : t.hairc.pal[0]; pal[7] = t.top.pal[1];
+    }
+    const N = DX * DY;
+    const tone = new Float32Array(N);
+    const layer = new Uint8Array(N);
+    const ink = new Uint8Array(N);
+    const scr = new Array(N).fill('bayer');
+    const force = new Int8Array(N).fill(-1);
+
+    const [fa, fb, fn] = t.face.f;
+    const a = fa / 10, b = fb / 10, n = fn / 10;
+    const cx = 42, cy = 40;
+    const tt = t.turn.tt;
+    const fx = cx + tt * a * 0.24; // feature centre line
+    const jawX = cx + tt * a * 0.1;
+    // lamp: always from the side the face turns toward (front: upper left)
+    const lx = tt === 0 ? -0.55 : tt * 0.6, ly = -0.45, lz = 0.7;
+    const shade = (nx, ny, nz) => clamp(0.18 + 0.95 * Math.max(0, nx * lx + ny * ly + nz * lz), 0, 1);
+    const post = (v) => (v > 0.72 ? 0.78 : v > 0.45 ? 0.5 : v > 0.25 ? 0.3 : 0.16); // poster steps
+    const sph = (x, y, ox, oy, ra, rb) => {
+      const dx = (x - ox) / ra, dy = (y - oy) / rb;
+      const r = Math.min(1, dx * dx + dy * dy);
+      return post(shade(dx, dy, Math.sqrt(1 - r)));
+    };
+    const paint = (i, ly2, v, ik, s) => { layer[i] = ly2; tone[i] = v; ink[i] = ik; scr[i] = s || 'bayer'; force[i] = -1; };
+
+    const hs = t.hair.h, hw = t.hat.hw || 0;
+    const eyeY = cy - 2;
+    const mouthY = cy + Math.round(b * 0.52);
+    const headIn = (x, y) => (y < cy ? ell(x, y, cx, cy, a, b) : se(x, y, jawX, cy, a, b, n)) <= 1;
+    const bodyTop = Math.min(cy + b + 9, 80);
+    const words16 = words(hex);
+
+    for (let y = 0; y < DY; y++) {
+      for (let x = 0; x < DX; x++) {
+        const i = y * DX + x;
+        // backdrop
+        let v = 0;
+        const bg = t.bg.bg;
+        if (bg === 1) v = 0.32;
+        if (bg === 2) v = Math.sin(Math.atan2(y - cy, x - cx) * 9) > 0.3 ? 0.4 : 0;
+        if (bg === 3) v = Math.floor(Math.hypot(x - cx, y - cy) / 4) % 2 ? 0.45 : 0;
+        if (bg === 4) v = Math.floor((x + y) / 5) % 2 ? 0.4 : 0;
+        if (bg === 5) v = (Math.floor(x / 8) + Math.floor(y / 8)) % 2 ? 0.35 : 0.08;
+        if (bg === 6) v = 0.6 * clamp(1 - y / DY, 0, 1);
+        if (bg === 7) v = ((x * 7919 + y * 104729 + words16[15]) % 53) < 2 ? 1 : 0;
+        paint(i, L.BG, v, 1, bg === 1 || bg === 3 ? 'cluster' : 'bayer');
+
+        // hood back / headphones band behind
+        if (hw === 5 && ell(x, y, cx, cy - 2, a * 1.45, b * 1.3) <= 1 && y < bodyTop + 6) paint(i, L.BACKHAIR, sph(x, y, cx, cy - 2, a * 1.45, b * 1.3) * 0.9, 7, 'rows');
+        // back hair
+        let bh = false;
+        if (hs === 3) bh = y > cy - b * 0.5 && y < cy + b * 1.35 && Math.abs(x - cx) < a * 1.3 && ell(x, y, cx, cy, a * 1.3, b * 1.6) <= 1;
+        if (hs === 4) bh = ell(x, y, cx, cy - b * 0.3, a * 1.7, b * 1.25) <= 1;
+        if (hs === 5) bh = ell(x, y, cx, cy - b * 1.12, a * 0.45, b * 0.32) <= 1;
+        if (hs === 7) bh = y > cy - b * 0.6 && y < cy + b * 0.65 && ell(x, y, cx, cy, a * 1.28, b * 1.18) <= 1;
+        if (hs === 9) for (const s of [-1, 1]) if (ell(x, y, cx + s * a * 1.25, cy + b * 0.25, a * 0.3, b * 0.6) <= 1) bh = true;
+        if (bh) paint(i, L.BACKHAIR, sph(x, y, cx, cy - b * 0.2, a * 1.6, b * 1.4), 5, 'diag');
+        // body
+        if (y > bodyTop - 8 && se(x, y, cx, DY + 14, 40, DY + 14 - bodyTop, 2.5) <= 1) {
+          const dx = (x - cx) / 40, dy = (y - (DY + 14)) / (DY + 14 - bodyTop);
+          let v2 = post(shade(dx, dy * 0.6, Math.sqrt(Math.max(0, 1 - dx * dx - 0.36 * dy * dy))));
+          let ik = 7, s = 'rows';
+          const ax = Math.abs(x - cx), dyb = y - bodyTop;
+          const k = t.top.k;
+          if (k === 2 && dyb < 14 - ax * 1.1) { ik = 3; s = 'bayer'; v2 = 0.3; }
+          if (k === 4 && ax < 9 && dyb < 6 - Math.abs(ax - 4.5)) { v2 = 0.95; s = 'bayer'; }
+          if (k === 6 && Math.abs(ax - (11 - dyb * 0.3)) < 1.5) v2 = 0;
+          if (k === 6 && ax < 4 && dyb < 16) { ik = 3; v2 = 0.4; s = 'bayer'; }
+          if (k === 7 && Math.floor(dyb / 3) % 2) v2 = 0.08;
+          if (k === 8 && ax > 7 && ax < 10) v2 = 0.9;
+          if (k === 8 && ax < 7 && dyb > 9) v2 = Math.max(v2, 0.5);
+          paint(i, L.BODY, v2, ik, s);
+        }
+        // neck
+        if (Math.abs(x - cx) < a * 0.45 && y > cy + b * 0.5 && y < bodyTop + 1) {
+          if (t.top.k === 3 && y > cy + b - 2) paint(i, L.NECK, post(0.55 - 0.3 * Math.sign(x - cx) * lx), 7, 'rows');
+          else paint(i, L.NECK, clamp((y - cy - b) / 10, 0, 1) * 0.3 + 0.14, 3);
+        }
+        // ears
+        for (const s of [-1, 1]) {
+          if (tt !== 0 && s === tt) continue; // the far ear hides behind the head
+          const ex = tt === 0 ? cx + s * a : cx + s * a * 0.88;
+          if (ell(x, y, ex, eyeY + 4, 3, 5) <= 1) paint(i, L.EAR, sph(x, y, ex, eyeY + 4, 3, 5), 3);
+        }
+        // head
+        if (headIn(x, y)) {
+          const dx = (x - cx) / a, dy = (y - cy) / b;
+          const r = Math.min(1, dx * dx + dy * dy);
+          let v2 = post(shade(dx - tt * 0.25, dy * 0.8, Math.sqrt(1 - r)));
+          // cheek shadow under the cheekbone on the shade side
+          paint(i, L.HEAD, v2, 3);
+          const fh = t.beard.fh || 0;
+          const ndx = x - fx;
+          if (fh === 1 && y > cy + b * 0.15 && !(Math.abs(ndx) < 7 && Math.abs(y - mouthY) < 3)) paint(i, L.BEARD, 0.28, 5, 'diag');
+          if (fh === 2 && Math.abs(ndx) < 7 && y >= mouthY - 4 && y <= mouthY - 2) paint(i, L.BEARD, 0.9, 5, 'diag');
+          if (fh === 3 && Math.abs(ndx) < 5 && y > mouthY + 2) paint(i, L.BEARD, 0.75, 5, 'diag');
+          if (fh === 4 && y > eyeY + 7 && !(Math.abs(ndx) < 6 && y > mouthY - 2 && y < mouthY + 3)) paint(i, L.BEARD, sph(x, y, cx, cy, a, b) + 0.1, 5, 'diag');
+          if (fh === 5 && Math.abs(x - cx) > a * 0.72 && y > eyeY - 2 && y < mouthY) paint(i, L.BEARD, 0.7, 5, 'diag');
+        }
+        if (t.beard.fh === 4 && y > cy + b - 2 && y < cy + b + 5 && Math.abs(x - jawX) < a * 0.65 - (y - cy - b)) paint(i, L.BEARD, 0.6, 5, 'diag');
+        // front hair (cap)
+        if (hs > 0 && hs !== 4) {
+          let hl = cy - b * (hs === 8 ? 0.55 : 0.4);
+          if (hs === 2) hl += (x - cx) * (tt >= 0 ? -0.35 : 0.35) + 2;
+          if (hs === 7) hl = cy - b * 0.32 + (Math.abs(x - cx) > a * 0.75 ? b : 0);
+          if (y < hl && ell(x, y, cx, cy - 1, a * 1.1, b * 1.06) <= 1) {
+            if (hs === 6 && Math.abs(x - cx) > a * 0.2) paint(i, L.HAIR, 0.12, 5, 'bayer');
+            else paint(i, L.HAIR, hs === 8 ? 0.3 : sph(x, y, cx, cy - 1, a * 1.1, b * 1.06), 5, 'diag');
+          }
+          if (hs === 7 && ell(x, y, cx, cy, a * 1.18, b * 1.12) <= 1 && Math.abs(x - cx) > a * 0.8 && y < cy + b * 0.6) paint(i, L.HAIR, sph(x, y, cx, cy, a * 1.18, b * 1.12), 5, 'diag');
+        }
+        if (hs === 6 && Math.abs(x - cx) < a * 0.22 && y > cy - b * 1.45 && y < cy - b * 0.4) paint(i, L.HAIR, sph(x, y, cx, cy - b, a * 0.3, b * 0.6), 5, 'diag');
+        if (hs === 5 && ell(x, y, cx, cy - b * 1.12, a * 0.45, b * 0.32) <= 1) paint(i, L.HAIR, sph(x, y, cx, cy - b * 1.12, a * 0.45, b * 0.32), 5, 'diag');
+        // headwear
+        if (hw === 1 && ell(x, y, cx, cy - 2, a * 1.14, b * 1.1) <= 1 && y < cy - b * 0.38) {
+          const band = y > cy - b * 0.62;
+          paint(i, L.HAT, band ? (x % 2 ? 0.85 : 0.1) : sph(x, y, cx, cy - 2, a * 1.14, b * 1.1), 7, band ? 'bayer' : 'rows');
+        }
+        if (hw === 1 && ell(x, y, cx, cy - b * 1.17, 3.5, 2.5) <= 1) paint(i, L.HAT, 0.9, 2);
+        if (hw === 2) {
+          if (ell(x, y, cx, cy - 3, a * 1.1, b * 1.02) <= 1 && y < cy - b * 0.45) paint(i, L.HAT, sph(x, y, cx, cy - 3, a * 1.1, b * 1.02), 2, 'rows');
+          const dir = tt === 0 ? 1 : tt;
+          if (y >= Math.round(cy - b * 0.5) && y < cy - b * 0.5 + 2 && (x - cx) * dir > -a * 1.05 && (x - cx) * dir < a * 1.9) paint(i, L.HAT, 0.95, 2);
+        }
+        if (hw === 3 && ell(x, y, cx + 4, cy - b * 0.68, a * 1.25, b * 0.36) <= 1 && y < cy - b * 0.48) paint(i, L.HAT, sph(x, y, cx + 4, cy - b * 0.68, a * 1.25, b * 0.36), 2, 'bayer');
+        if (hw === 3 && ell(x, y, cx + 4, cy - b * 1.05, 1.5, 2) <= 1) paint(i, L.HAT, 0.95, 2);
+        if (hw === 4) {
+          const d = ell(x, y, cx, cy - 2, a * 1.18, b * 1.12);
+          if (d <= 1 && d >= 0.82 && y < cy - 2) paint(i, L.HAT, 0.9, 2);
+          for (const s of [-1, 1]) if (ell(x, y, cx + s * a * 1.08, eyeY + 4, 3.5, 6) <= 1) paint(i, L.HAT, 0.95, 2);
+        }
+        if (hw === 5) {
+          const d1 = ell(x, y, cx, cy - 2, a * 1.45, b * 1.3);
+          if (d1 <= 1 && ell(x, y, cx, cy + 1, a * 1.08, b * 1.05) > 1 && y < cy + b * 0.75) paint(i, L.HAT, sph(x, y, cx, cy - 2, a * 1.45, b * 1.3), 7, 'rows');
+        }
+        if (hw === 6) for (const [ox, oy] of [[-0.7, -0.75], [-0.35, -0.95], [0.1, -1.02]]) {
+          const px = cx + ox * a, py = cy + oy * b;
+          const d = ell(x, y, px, py, 3, 3);
+          if (d <= 1) paint(i, L.HAT, d < 0.25 ? 0.95 : 0.7, d < 0.25 ? 6 : 2);
+        }
+      }
+    }
+
+    // gutters: a dot of a front layer next to a lower layer is switched off,
+    // so every shape gets a crisp one-dot outline
+    const gutter = new Uint8Array(N);
+    for (let y = 0; y < DY; y++) for (let x = 0; x < DX; x++) {
+      const i = y * DX + x;
+      if (layer[i] <= L.BACKHAIR && layer[i] !== L.BACKHAIR) continue;
+      const me = layer[i];
+      if (me === L.BEARD || me === L.EAR) continue;
+      for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const xx = x + ox, yy = y + oy;
+        if (xx < 0 || yy < 0 || xx >= DX || yy >= DY) continue;
+        const o = layer[yy * DX + xx];
+        if (o < me && !(me === L.HEAD && o === L.EAR) && !(me === L.HEAD && o === L.NECK)) { gutter[i] = 1; break; }
+      }
+    }
+    for (let i = 0; i < N; i++) if (gutter[i]) force[i] = 0;
+
+    // ---------- stamps (features) ----------
+    const stamp = (s, x0, y0, ik, sx) => {
+      // sx: horizontal scale (far eye is narrower), mirrored if negative
+      const w = s.length ? s[0].length : 0;
+      const ww = Math.max(1, Math.round(w * Math.abs(sx || 1)));
+      for (let r = 0; r < s.length; r++) for (let k = 0; k < ww; k++) {
+        let src = Math.min(w - 1, Math.floor(k / Math.abs(sx || 1)));
+        if ((sx || 1) < 0) src = w - 1 - src;
+        const ch = s[r][src];
+        if (ch === '.') continue;
+        const x = Math.round(x0 - ww / 2) + k, y = y0 + r;
+        if (x < 0 || y < 0 || x >= DX || y >= DY) continue;
+        const i = y * DX + x;
+        if (ch === '#') { force[i] = 1; ink[i] = ik; layer[i] = L.FEAT; }
+        else force[i] = 0;
+      }
+    };
+    const featInk = light ? 2 : 2;
+    const dark = light ? 4 : 4; // skin shade ink for nose/mouth lines on dark paper reads too dim, so features use accent or shade
+    const eyeSep = a * 0.43;
+    const lEx = fx - eyeSep * (1 + 0.12 * tt), rEx = fx + eyeSep * (1 - 0.12 * tt);
+    const lS = tt > 0 ? 0.72 : 1, rS = tt < 0 ? 0.72 : 1;
+    const eS = t.eyes.s;
+    const eH = eS.length;
+    const eY = eyeY - Math.floor(eH / 2);
+    stamp(eS, lEx, eY, featInk, lS);
+    if (t.eyes.wink) stamp(['        ', '########', '        '], rEx, eyeY - 1, featInk, rS);
+    else stamp(eS, rEx, eY, featInk, -rS);
+    if (t.brows.s.length) {
+      const by = eY - t.brows.s.length - 1;
+      stamp(t.brows.s, lEx, by, 5, lS);
+      stamp(t.brows.s, rEx, by, 5, -rS);
+    }
+    // nose: drawn for a right turn, mirrored for left; front uses the light side
+    const nDir = tt === 0 ? (lx < 0 ? 1 : -1) : tt;
+    const nS = t.nose.s;
+    stamp(nS, fx + nDir * (tt === 0 ? 1 : 2), mouthY - nS.length - 3, light ? 4 : 2, nDir);
+    const mS = t.mouth.s;
+    stamp(mS, fx, mouthY - Math.floor(mS.length / 2), t.mouth.ink || 2, tt === 0 ? 1 : tt * 0.85);
+
+    // glasses
+    const g = t.glasses.g || 0;
+    if (g) {
+      const ring = (ex, sc, square) => {
+        const rw = 6 * sc, rh = 4.2;
+        for (let y = Math.floor(eyeY - rh - 1); y <= eyeY + rh + 1; y++) for (let x = Math.floor(ex - rw - 1); x <= ex + rw + 1; x++) {
+          if (x < 0 || x >= DX) continue;
+          const d = square ? Math.max(Math.abs((x - ex) / rw), Math.abs((y - eyeY) / rh)) : Math.sqrt(ell(x, y, ex, eyeY, rw, rh));
+          const i = y * DX + x;
+          if (d <= 1 && d > 0.78) { force[i] = 1; ink[i] = 2; layer[i] = L.ACC; }
+          else if (g === 3 && d <= 0.78) { force[i] = (x + y) % 2 ? 1 : 0; ink[i] = 2; layer[i] = L.ACC; }
+          else if (d <= 1.15 && d > 1) force[i] = 0;
+        }
+      };
+      if (g === 1 || g === 3) { ring(lEx, lS, false); ring(rEx, rS, false); }
+      if (g === 2) { ring(lEx, lS, true); ring(rEx, rS, true); }
+      if (g === 5) ring(rEx, rS, false);
+      if (g <= 3) for (let x = Math.round(lEx + 6 * lS); x <= Math.round(rEx - 6 * rS); x++) { const i = (eyeY - 1) * DX + x; force[i] = 1; ink[i] = 2; }
+      if (g === 4) for (let y = eyeY - 3; y <= eyeY + 2; y++) for (let x = Math.round(cx - a * 1.02); x <= Math.round(cx + a * 1.02); x++) {
+        const i = y * DX + x;
+        force[i] = y === eyeY - 3 || y === eyeY + 2 ? 0 : (y === eyeY ? 1 : ((x + y) % 2 ? 1 : 0));
+        ink[i] = 2; layer[i] = L.ACC;
+      }
+    }
+    // jewellery
+    const j = t.jewel.j || 0;
+    const earX = (s) => (tt === 0 ? cx + s * a : cx + s * a * 0.88);
+    const ears = tt === 0 ? [-1, 1] : [-tt];
+    if (j === 1) for (const s of ears) stamp(['##', '##'], earX(s), eyeY + 9, 2);
+    if (j === 2) for (const s of ears) stamp([' ## ', '#  #', '#  #', ' ## '], earX(s), eyeY + 9, 2);
+    if (j === 5) for (const s of ears) stamp(['  #', ' # ', '###', ' # ', '#  '], earX(s), eyeY + 9, 2);
+    if (j === 3 || j === 4) {
+      for (let k = -12; k <= 12; k++) {
+        const x = Math.round(cx + k), y = Math.round(bodyTop - 1 + (k * k) / 22);
+        if ((j === 4 && k % 2) || y >= DY) continue;
+        const i = y * DX + x;
+        force[i] = 1; ink[i] = 2; layer[i] = L.ACC;
+        if (j === 4 && y + 1 < DY) { force[i + DX] = 1; ink[i + DX] = 2; }
+      }
+    }
+
+    // ---------- dots -> braille cells ----------
+    const G = makeGrid(COLS, ROWS);
+    const SCR = SCREENS;
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      let bits = 0;
+      const votes = {};
+      let best = -1, bestInk = 1;
+      for (const [dx, dy, bit] of BIT) {
+        const x = c * 2 + dx, y = r * 4 + dy;
+        const i = y * DX + x;
+        let on;
+        if (force[i] === 1) on = true;
+        else if (force[i] === 0) on = false;
+        else {
+          let v = tone[i];
+          // light paper: dots mean shadow, so figure tones flip; backdrop calms down
+          if (light) v = layer[i] === L.BG ? v * 0.4 : 1.08 - v * 0.95;
+          on = v > SCR[scr[i]](x, y);
+        }
+        if (!on) continue;
+        bits |= 1 << bit;
+        // the cell takes the ink of its front-most lit dot
+        if (layer[i] > best) { best = layer[i]; bestInk = ink[i]; }
+      }
+      if (bits) G.put(c, r, String.fromCharCode(0x2800 + bits), bestInk);
+    }
+    return { grid: G, pal };
+  }
+
+  const sample = [];
+  for (let v = 0; v < 256; v += 1) sample.push(String.fromCharCode(0x2800 + v));
+  return {
+    name: 'Stipple',
+    tagline: 'braille-dot hybrid',
+    idea:
+      'A small painted portrait is pushed through the 256 braille patterns, so the face is built from dots on a lattice: skin is stippled with an ordered dither, hair with diagonal line screens, clothes with row screens, and a one-dot gutter outlines every shape. Faces can turn three-quarter left or right, and each braille cell carries one ink, which gives the colour its mosaic edge.',
+    font: { w: 6, h: 12, fn: brailleBits, count: 256, sample, textSize: 12 },
+    glyphNote: 'all 256 braille patterns U+2800-28FF, bitmaps computed from the 8 dot bits (no font table)',
+    glyphList: 'glyph set: every braille pattern U+2800 to U+28FF (sheet above shows all 256)',
+    fontNote: 'computed, 0 B',
+    colourNote: '9 per portrait (paper, backdrop, accent, skin + shade, hair + highlight, cloth + dark); 7 screens x 3 + 6 x 2 + 7 x 2 + 8 x 2 = 63 colours',
+    renderNote: 'per dot (84 x 100): solids + poster-step lighting, per-material screen threshold, 1-dot gutters, dot-string stamps for features; per cell: pack 8 bits, ink of the front-most lit dot',
+    cols: COLS, rows: ROWS,
+    sheetPal: ['#0a0f0c', '#b6ff6a'],
+    slots, clashes, compose,
+  };
+})());
+
+</script>
+<script>
+// Preview page: one section per direction (spec, glyph sheet, hero, wall).
+(function () {
+  const params = new URLSearchParams(location.search);
+  const only = params.get('only');
+  const shot = params.has('shot');
+  if (shot) document.body.classList.add('shot');
+  // ?tw=240 enlarges wall thumbnails (for close inspection)
+  if (params.get('tw')) document.head.insertAdjacentHTML('beforeend', `<style>.wall .t{width:${+params.get('tw')}px !important}</style>`);
+  const WALL = shot ? 40 : 24;
+  const order = ['ribbon', 'lamplight', 'stipple'].filter((k) => ASCII.DIRS[k] && (!only || only === k));
+  let mode = params.get('mode') === 'text' ? 'text' : 'bitmap';
+  if (mode === 'text') document.querySelector('#mode input[value=text]').checked = true;
+  const state = {};
+  const el = (tag, attrs, html) => {
+    const e = document.createElement(tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (html != null) e.innerHTML = html;
+    return e;
+  };
+  const kb = (n) => (n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B');
+
+  function svgImg(svg, cls) {
+    const img = el('img', { class: cls });
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    return img;
+  }
+
+  function thumb(D, out) {
+    if (mode === 'text') return svgImg(ASCII.svgText(D, out), 't');
+    const c = el('canvas', { class: 't' });
+    ASCII.drawCanvas(c, D, out, 1);
+    return c;
+  }
+
+  function glyphSheet(D) {
+    const F = ASCII.prepFont(D.font);
+    const list = F.glyphs ? Object.keys(F.glyphs).sort() : F.sample;
+    const per = Math.min(list.length, 36);
+    const rows = Math.ceil(list.length / per);
+    const G = ASCII.makeGrid(per * 2 + 1, rows * 2 + 1);
+    list.forEach((ch, i) => G.put(1 + (i % per) * 2, 1 + Math.floor(i / per) * 2, ch, 1));
+    const c = el('canvas');
+    ASCII.drawCanvas(c, D, { grid: G, pal: D.sheetPal || ['#26262c', '#ecebe6'] }, 2);
+    return c;
+  }
+
+  function hero(D, sec, out) {
+    const box = sec.querySelector('.hero');
+    box.innerHTML = '';
+    const svgB = ASCII.svgBitmap(D, out);
+    const svgT = ASCII.svgText(D, out);
+    const f1 = el('figure');
+    const c = el('canvas', { class: 'big' });
+    ASCII.drawCanvas(c, D, out, 3);
+    f1.append(c, el('figcaption', null, `<b>Option 2</b> bitmap glyphs: identical everywhere.<br>SVG out: ${kb(svgB.length)} (one &lt;path&gt; per glyph, a &lt;use&gt; per cell)`));
+    const f2 = el('figure');
+    f2.append(svgImg(svgT, 'big'), el('figcaption', null, `<b>Option 1</b> &lt;text&gt; rows, your monospace font.<br>SVG out: ${kb(svgT.length)}; glyph shapes and fit vary by viewer`));
+    const tr = el('div', { class: 'traits' });
+    let rows = '';
+    for (const s of D.slots) rows += `<tr><td>${s.label}</td><td>${out.traits[s.id].n}</td></tr>`;
+    tr.innerHTML = `<table>${rows}</table><div class="seed">seed 0x${out.seed}</div>`;
+    box.append(f1, f2, tr);
+  }
+
+  function fillWall(key) {
+    const D = ASCII.DIRS[key];
+    const st = state[key];
+    const wall = st.sec.querySelector('.wall');
+    wall.innerHTML = '';
+    for (let i = 0; i < WALL; i++) {
+      const n = st.batch * WALL + i;
+      const out = ASCII.render(D, ASCII.seedFor(key, n));
+      const t = thumb(D, out);
+      t.title = 'seed #' + n;
+      t.onclick = () => hero(D, st.sec, out);
+      wall.append(t);
+      if (i === 0) st.first = out;
+    }
+  }
+
+  function specTable(D) {
+    const s = ASCII.stats(D);
+    const F = ASCII.prepFont(D.font);
+    const W = D.cols * F.w, H = D.rows * F.h;
+    const slotList = D.slots.map((x) => `${x.label} (${x.options.length})`).join(', ');
+    const total = s.traitBytes + s.weightBytes + s.fontBytes;
+    return `<table class="spec">
+      <tr><td>grid</td><td>${D.cols} &times; ${D.rows} cells, cell ${F.w} &times; ${F.h} px &rarr; ${W} &times; ${H} px</td></tr>
+      <tr><td>glyphs</td><td>${s.glyphCount} ${D.glyphNote || ''}</td></tr>
+      <tr><td>colours</td><td>${D.colourNote}</td></tr>
+      <tr><td>slots</td><td>${s.slots} slots, ${s.variants} variants: ${slotList}</td></tr>
+      <tr><td>clash rules</td><td>${(D.clashes || []).length}</td></tr>
+      <tr><td>stored bytes</td><td>~${kb(total)} art data = trait layers ${kb(s.traitBytes)} + weights ${s.weightBytes} B + font ${kb(s.fontBytes)}${D.fontNote ? ' (' + D.fontNote + ')' : ''}; trait names +${kb(s.nameBytes)}</td></tr>
+      <tr><td>renderer</td><td>${D.renderNote}</td></tr>
+    </table>`;
+  }
+
+  const main = document.getElementById('main');
+  order.forEach((key, idx) => {
+    const D = ASCII.DIRS[key];
+    const F = ASCII.prepFont(D.font);
+    const sec = el('section');
+    sec.innerHTML = `
+      <div class="tag">Direction ${'ABC'[['ribbon', 'lamplight', 'stipple'].indexOf(key)]} &middot; ${D.tagline}</div>
+      <h2>${D.name}</h2>
+      <div class="top">
+        <div>
+          <p class="idea">${D.idea}</p>
+          ${specTable(D)}
+          <div class="glyphs"></div>
+          <div class="gl">${F.glyphs ? 'glyph set: ' + Object.keys(F.glyphs).sort().map((g) => g.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join(' ') : D.glyphList}</div>
+        </div>
+        <div class="hero"></div>
+      </div>
+      <div class="wallhead"><button>Roll more</button><span class="note">click a portrait to inspect it</span></div>
+      <div class="wall"></div>`;
+    if (shot) sec.querySelector('h2').insertAdjacentHTML('afterend', '');
+    sec.querySelector('.glyphs').append(glyphSheet(D));
+    main.append(sec);
+    state[key] = { sec, batch: 0 };
+    sec.querySelector('button').onclick = () => { state[key].batch++; fillWall(key); hero(D, sec, state[key].first); };
+    fillWall(key);
+    hero(D, sec, state[key].first);
+  });
+
+  document.querySelectorAll('#mode input').forEach((r) =>
+    r.addEventListener('change', () => {
+      mode = r.value;
+      for (const key of order) fillWall(key);
+    })
+  );
+})();
+
+</script>
+</body>
+</html>

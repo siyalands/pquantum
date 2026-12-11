@@ -56,15 +56,33 @@ BLOCK = 12.0
 CORE_W48 = 10.0
 RAYLEIGH_K = 2.0 / math.sqrt(math.pi)  # sqrt(-ln U) * K has mean 1
 
+# Calibration: one core solves a REF_BITS lock in REF_SEC seconds on average.
+# Default (48, 10 s) is the A5 assumption. miner/BENCHMARK.md measured about
+# 8-11 s at 54 bits on one core; controller_validation.py calls
+# set_calibration(54, 10.0) to use that.
+REF_BITS = 48.0
+REF_SEC = CORE_W48
+
+
+def set_calibration(bits, seconds):
+    global REF_BITS, REF_SEC
+    REF_BITS = float(bits)
+    REF_SEC = float(seconds)
+
 
 def work(b):
     """Expected work (core-seconds) to solve a lock at level b."""
-    return CORE_W48 * np.power(2.0, (np.asarray(b, dtype=float) - 48.0) / 2.0)
+    return REF_SEC * np.power(2.0, (np.asarray(b, dtype=float) - REF_BITS) / 2.0)
 
 
 def equilibrium_level(total_cores, target=60.0):
     """Real-valued level at which total hashrate yields one solution per target."""
-    return 48.0 + 2.0 * math.log2(total_cores * target / CORE_W48)
+    return REF_BITS + 2.0 * math.log2(total_cores * target / REF_SEC)
+
+
+def personal_level(rate, seconds):
+    """Level a miner of `rate` cores solves in `seconds` on average."""
+    return REF_BITS + 2.0 * np.log2(np.maximum(rate, 1e-9) * seconds / REF_SEC)
 
 
 def epoch_of(minted):
@@ -101,6 +119,18 @@ class Rules:
     # asert
     asert_kappa: float = 8.0         # mints ahead of schedule per +2 bits
     asert_init_offset: float = 0.0   # launch: controller starts this many bits above the floor
+    asert_readout: str = "round"     # "round" (A5 report) | "ceil" (SPEC: accept iff b >= level)
+    # SPEC variant of the idle relief: after `relief_grace` s without a mint the floor itself
+    # decays at the controller's rate (2/kappa bits per target), by at most `relief_max` bits,
+    # never below start_bits. "step" is the A5 model (floor - 2 after idle_failsafe).
+    relief: str = "step"             # "step" | "ramp" | "none"
+    relief_grace: float = 3600.0
+    relief_max: float = 2.0
+    # launch: minting opens at t = open_at (seconds); before that miners may pre-solve.
+    open_at: float = 0.0
+    # launch policy: a miner never aims above the level it solves in `reach_sec` on average
+    # (0 = off: always aim at the required level, the steady-state policy).
+    reach_sec: float = 0.0
     # streak
     net_streak: bool = True
     addr_streak: bool = True
@@ -209,8 +239,8 @@ def simulate(rules: Rules, pop: Population, hours: float, seed: int,
     minted = 0
     epoch = 0
     floor = S
-    last_mint_t = 0.0
-    window_start_t = 0.0
+    last_mint_t = rules.open_at
+    window_start_t = rules.open_at
     window_work = 0.0
     s_net, t_net = 0, 0.0
     s_addr = np.zeros(n, dtype=int)
@@ -236,11 +266,29 @@ def simulate(rules: Rules, pop: Population, hours: float, seed: int,
 
     is_honest_fixed = pop.fixed_level >= 0
 
+    def eff_floor(t):
+        """Effective floor, real-valued (the 'ramp' relief is continuous)."""
+        idle = max(0.0, t - last_mint_t)
+        if rules.relief == "none":
+            return float(floor)
+        if rules.relief == "ramp":
+            cut = min(rules.relief_max,
+                      max(0.0, idle - rules.relief_grace) * (2.0 / rules.asert_kappa) / rules.target)
+            return max(float(S), floor - cut)
+        return float(floor - 2 if idle >= rules.idle_failsafe and epoch > 0 else floor)
+
+    def asert_level(t):
+        """Real-valued controller level at time t (already clamped to the effective floor)."""
+        lv = ell - (2.0 / rules.asert_kappa) * (max(0.0, t - last_mint_t) / rules.target)
+        return max(eff_floor(t), lv)
+
     def cur_level(t):
-        fl = floor - 2 if (t - last_mint_t) >= rules.idle_failsafe and epoch > 0 else floor
+        flr = eff_floor(t)
+        fl = int(math.ceil(flr - 1e-9))
         if rules.controller == "asert":
-            # ell decays 2/kappa bits per target seconds since the last mint
-            lv = ell - (2.0 / rules.asert_kappa) * ((t - last_mint_t) / rules.target)
+            lv = asert_level(t)
+            if rules.asert_readout == "ceil":
+                return int(math.ceil(lv - 1e-9)), fl
             return max(fl, int(round(lv))), fl
         return max(base, fl), fl
 
@@ -260,6 +308,9 @@ def simulate(rules: Rules, pop: Population, hours: float, seed: int,
         st = (sn + sa) if rules.streak_combine == "sum" else np.maximum(sn, sa)
         ref = np.where(pop.mode[idx] == 1, lvl + 2 * st, lvl)
         L = (ref + pop.margin[idx]).astype(int)
+        if rules.reach_sec > 0:
+            reach = np.floor(personal_level(pop.rate[idx], rules.reach_sec)).astype(int)
+            L = np.maximum(S, np.minimum(L, reach))
         L = np.where(pop.fixed_level[idx] >= 0, pop.fixed_level[idx], L)
         return L
 
@@ -291,7 +342,9 @@ def simulate(rules: Rules, pop: Population, hours: float, seed: int,
         done += dw
 
         # dead jobs (below effective floor forever) and abandon policy
-        dead_job = job_level < fl
+        perm_fl = fl if rules.relief != "ramp" else floor - int(rules.relief_max)
+        perm_fl = max(S, perm_fl)
+        dead_job = job_level < perm_fl
         abandon = pop.abandon & (job_level < lvl) & ~dead_job
         restart = dead_job | abandon
         if restart.any():
@@ -342,14 +395,14 @@ def simulate(rules: Rules, pop: Population, hours: float, seed: int,
             h_tf = np.concatenate([h_tf, np.full(k, t)])
 
         # held solutions below the effective floor are dead forever
-        dead_h = h_alive & (h_level < fl)
+        dead_h = h_alive & (h_level < perm_fl)
         if dead_h.any():
             W["dead"] += float(h_work[dead_h].sum())
             np.subtract.at(held_count, h_miner[dead_h], 1)
             h_alive[dead_h] = False
 
         # ---- mint selection (max one per block) ----
-        if h_alive.any() and (max_mints is None or minted < max_mints):
+        if t >= rules.open_at and h_alive.any() and (max_mints is None or minted < max_mints):
             sn = int(streak_eff(s_net, t_net, t)) if rules.net_streak else 0
             if rules.addr_streak:
                 sa_all = streak_eff(s_addr, t_addr, t)
@@ -379,8 +432,11 @@ def simulate(rules: Rules, pop: Population, hours: float, seed: int,
                 rec["epoch"].append(epoch)
                 rec["lat"].append(t - h_tf[j])
                 if rules.controller == "asert":
-                    lv = ell - (2.0 / rules.asert_kappa) * ((t - last_mint_t) / rules.target)
-                    ell = max(float(fl), lv) + 2.0 / rules.asert_kappa
+                    if rules.relief == "step":   # A5 model, unchanged
+                        lv = ell - (2.0 / rules.asert_kappa) * ((t - last_mint_t) / rules.target)
+                        ell = max(float(fl), lv) + 2.0 / rules.asert_kappa
+                    else:                        # SPEC: level = max(effective floor, decayed) + step
+                        ell = asert_level(t) + 2.0 / rules.asert_kappa
                 if rules.net_streak:
                     s_net_old = s_net
                     s_net = min(rules.streak_cap, sn + 1)
