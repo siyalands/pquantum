@@ -1,0 +1,172 @@
+PQUANTUM / TERMINAL — art notes
+================================
+
+Status: design proposal with a working JS reference (generator.js). No Solidity yet. Nothing here is
+committed, and docs/SPEC.md has not been changed (it still names "Stipple" in section 16).
+
+
+1. CONCEPT
+
+Each token is one terminal screen: the short session in which its lock was broken, and below it the token's
+256-bit seed shown twice — as a hex dump (8 rows of 4 bytes, with offsets) and as a "readout", a block
+graphic computed from those same 32 bytes. There is no picture and no character. The only "image" is the
+seed itself, so the art is literally the token's data and anyone can check it against the dump beside it.
+
+Screen, top to bottom (44 x 22 character grid, 20 x 40 px cells, 60 px margin, 1000 x 1000 canvas):
+
+    row 0      PQUANTUM                                  #<tokenId>
+    row 2      <prompt> pq break <tokenId>
+    row 3      curve   y^2 = x^3 - 3x + b
+    row 4      field   p = 0x<field prime of the level>
+    row 5      lock    <level> bit, prime order
+    row 6      solve   k*G = P                                   ok
+    row 7      seed    blockhash <mintBlock + 1>
+    rows 9-16  readout (32 x 8 cells)          offsets + seed hex
+    row 17     readout caption / axis
+    row 19     <prompt> <cursor>
+    row 21     epoch <e>                     <mintedAt as UTC date>
+
+What is real, and where it comes from:
+
+    tokenId, level, epoch, mintBlock, mintedAt, fallbackSeed, seed   IRenderer.TokenData (SPEC 16)
+    field prime p                                                    Primes contract, p_level (SPEC 4.3)
+    curve shape, "prime order", "k*G = P ok"                         true of every minted lock (SPEC 5-7)
+    "blockhash N"                                                    N = mintBlock + 1, the reveal target (13.1)
+    "fallback, commit only"                                          shown instead when fallbackSeed is set
+    hex dump and readout                                             the seed, nothing else
+
+Nothing is invented. Not shown because the renderer does not receive it: miner, serial, counter, curve
+constant b, G, P, k, the commit. "pq break" is a styled command line, not a claim about a real tool.
+
+Unrevealed tokens ("sealed"): Slate palette, seed line reads "waits for block N", empty slot matrix, dump
+shows dashes. See sealed.png.
+
+With and without the level: the main design shows it (lines "field" and "lock"). opts.showLevel = false
+drops those two lines and nothing else changes; see nolevel.png. The screen then leaves two blank rows
+above the readout; if the owner picks that version the transcript should be moved down one row.
+
+Readouts (all are plain functions of the 32 seed bytes):
+
+    Bits     32 x 8 tall slots, row r = bytes 4r..4r+3, most significant bit left. Lit slot = 1.
+    Bytes    32 bars, bar i has height ((byte_i >> 2) + 1) * 5 px (5..320).
+    Nibbles  how often each hex digit 0..f occurs among the 64 digits; one block per occurrence,
+             drawn up to 13 (a digit occurring 14+ times is clipped; about 1 token in 1,800).
+    Strip    all 256 bits left to right as a barcode, 2.5 px per bit.
+
+Font independence: text is ASCII only; every run has textLength = 20 px x characters, so columns hold with
+any font. Checked with Menlo, Courier New, Andale Mono, PT Mono, Monaco, and Helvetica (proportional, worst
+case) — fonts.png. Bars, slots, cursors, rules and frames are rects/paths, never glyphs.
+
+
+2. RARITY
+
+Rarity comes from the seed only. Tier = palette; it is the thing you see at 120 px.
+
+    Tier       weight/65536   chance    in 1,016   in 10,000   look
+    Slate      30147          46.00 %   467        4600        grey on charcoal, white accent
+    Phosphor   17695          27.00 %   274        2700        P1 green on black-green
+    Amber       9830          15.00 %   152        1500        amber on brown-black
+    Paper       5243           8.00 %    81         800        black ink on warm paper, red accent
+    Cobalt      2294           3.50 %    36         350        white on deep blue, yellow accent
+    Spectrum     327           0.50 %     5          50        dark ground; readout and dump in 8 hues
+
+Independent slots (weights out of 256; counts are expected values, after the clash rules):
+
+    Readout    Bits 102 (39.8 %, 405 / 3984)    Bytes 70 (27.3 %, 278 / 2734)
+               Nibbles 54 (21.1 %, 214 / 2109)  Strip 30 (11.7 %, 119 / 1172)
+    Chrome     Bare 87 (34.0 %, 345 / 3398)     Rule 72 (28.1 %, 286 / 2813)   Bar 51 (19.9 %, 202 / 1992)
+               Frame 31 (12.1 %, 123 / 1211)    Double 15 (5.9 %, 60 / 586)
+    Effect     None 184   Scanlines 44   Glow 20   CRT 8 (scanlines + glow)
+               after clashes: None 74.5 % (757 / 7449), Scanlines 16.0 % (162 / 1596),
+                              Glow 6.8 % (69 / 682), CRT 2.7 % (28 / 273)
+    Polarity   Normal 243   Reverse 13 (whole screen inverted: lit ground, dark text)
+               after clashes: Reverse 4.65 % (47 / 465)
+    Cursor     Block 141 (55.1 %)   Underline 56 (21.9 %)   Bar 33 (12.9 %)   Hollow 26 (10.2 %)
+    Prompt     $ 102 (39.8 %)  > 56 (21.9 %)  # 36 (14.1 %)  % 26 (10.2 %)  ] 18 (7.0 %)  : 10 (3.9 %)  ? 8 (3.1 %)
+
+Clash rules (applied in this order; metadata reports the value after the rules):
+    1. Paper     -> Effect None, Polarity Normal   (ink does not glow; reversed paper would read as Slate)
+    2. Spectrum  -> Polarity Normal
+    3. Reverse   -> Glow becomes None, CRT becomes Scanlines   (nothing glows on a lit ground)
+
+Rarest visible combinations, for scale: Spectrum + Strip about 1 in 1,700; Cobalt + Reverse about 1 in 560;
+Spectrum + CRT about 1 in 6,400.
+
+tools/stats.js prints these numbers (exact enumeration) and an empirical check over 200,000 seeds.
+
+
+3. BIT ALLOCATION
+
+seed = 32 bytes, s[0] most significant.
+
+    s[0..1]   tier       draw = ((s[0]*256 + s[1]) * 40503) mod 65536
+    s[2]      readout    draw = (s[2] * 157) mod 256
+    s[3]      chrome     same rule
+    s[4]      effect
+    s[5]      polarity
+    s[6]      cursor
+    s[7]      prompt
+    s[0..31]  the readout and the dump use all 32 bytes as they are
+
+A value is chosen by cumulative weights (first entry whose running sum exceeds the draw). The odd
+multipliers are bijections on 16 / 8 bits, so every draw is exactly uniform and no modulo bias exists; they
+are there only so that a rare value is not a run of neighbouring byte values (without them every Spectrum
+seed would begin "ff..", visible as a solid run in the readout). Bytes 0..7 are still shown in the dump, so
+a token's traits can be recomputed by hand from its own image.
+
+
+4. ON-CHAIN COST (estimates, not measured)
+
+SVG size from the JS reference, 4,000 random seeds: Bytes 3.5-4.1 KB, Strip 3.9-4.9 KB, Nibbles 5.1-5.7 KB,
+Bits 4.9-6.1 KB. As a base64 data URI inside base64 JSON that is roughly 10-15 KB returned by tokenURI.
+
+Elements used: rect, text, path, one pattern for the faint slot track (1 rect), and per effect:
+    Scanlines   one more pattern + one full-canvas rect (about 150 bytes; cheap to rasterise)
+    Glow        one filter, feGaussianBlur stdDeviation 5 + feMerge (about 170 bytes). This is the only
+                filter; it is on 9.5 % of tokens and is the one part a weak rasteriser might skip — the
+                image then simply looks like Effect None.
+No gradients, no external resources, no fonts embedded, no scripts, no animation.
+
+Contract size, rough: constant strings about 1.2 KB, palettes and weight tables about 0.3 KB, logic
+(decimal/hex/date formatting, four readouts, chrome, assembly, base64, JSON attributes) about 7-10 KB.
+Expected total 9-12 KB runtime, inside the 24 KB limit with room, no separate data contract needed apart
+from the existing Primes.
+
+Gas: tokenURI is a view, so nobody pays; the concern is the eth_call gas cap of nodes. Expect on the order
+of 1-3 million gas (a few hundred string appends, about 130 path boxes for Bits, one base64 pass over
+about 8 KB). To be measured once the Solidity port exists; byte-for-byte equality with generator.js is the
+acceptance test (SPEC 16).
+
+Port notes: all coordinates are integers except Strip (half pixels, printed as "N" or "N.5"); the date is
+civil-from-days integer arithmetic; text needs no escaping except the prompt ">" which is written "&gt;".
+
+
+5. OPEN QUESTIONS
+
+1. SPEC 16 says the image MUST be a function of the seed only and that the level is not drawn. This design
+   draws tokenId, level, epoch, mintBlock, mintedAt and fallbackSeed. All are fixed at mint or reveal, so
+   the image never changes afterwards, but the sentence in the SPEC has to be changed if this is accepted.
+2. The renderer needs the Primes address (constructor argument) to print the field prime. If that is not
+   wanted, drop the "field" line; nothing else depends on it.
+3. Level shown or not: owner's call. Both are implemented (nolevel.png).
+4. The transcript would be richer with data the renderer does not get: miner address, serial, the commit,
+   the curve constant b. That needs new fields in IRenderer.TokenData (the Collection stores commit and
+   level; miner and serial are in the mint event only). Not proposed here, only noted.
+5. Block-builder seed grinding (SPEC 13.5, residual choice 2) applies to these traits like to any others;
+   Spectrum at 0.5 % is the obvious target.
+6. Tier and trait names are working names.
+7. The transcript is the same on every token apart from its numbers. The variety is in palette, readout,
+   chrome and effect. If more per-token variety in the text is wanted it has to come from more chain data
+   (point 4), not from invented lines.
+
+
+6. FILES
+
+    generator.js        reference renderer: PQTerminal.render(token, opts), PQTerminal.traits(seed)
+    data/traits.js      tiers, palettes, slots, weights
+    data/primes.js      field primes by level, copied from curves/table.json
+    index.html          preview: single token with seed input, tiers, wall, 120 px strip (open from disk)
+    tools/render.js     builds the PNG sheets with headless Chrome (node tools/render.js)
+    tools/stats.js      trait probabilities, expected counts, SVG sizes
+    wall.png  tiers.png  large.png  thumbs.png       the four review sheets
+    nolevel.png  sealed.png  fonts.png               level on/off; sealed, fallback, 256-bit; six fonts

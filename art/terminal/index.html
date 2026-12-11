@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>PQuantum Terminal - preview</title>
+<style>
+  html { background: #1b1b1e; color: #c9ced6; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  body { margin: 0 auto; padding: 28px; max-width: 1500px; }
+  h1 { font-size: 16px; margin: 0 0 4px; } h2 { font-size: 14px; margin: 36px 0 10px; color: #fff; }
+  p { margin: 0 0 12px; color: #8b9099; }
+  img { display: block; width: 100%; aspect-ratio: 1; cursor: pointer; }
+  .wall { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+  .tier { display: grid; grid-template-columns: 110px repeat(6, 1fr); gap: 8px; align-items: center; margin-bottom: 8px; }
+  .single { display: grid; grid-template-columns: minmax(0, 720px) 1fr; gap: 28px; align-items: start; }
+  input, button, select { font: inherit; color: inherit; background: #26262b; border: 1px solid #3a3a41; padding: 6px 8px; }
+  input[type=text] { width: 100%; box-sizing: border-box; }
+  button { cursor: pointer; } label { display: block; margin: 10px 0 2px; color: #8b9099; }
+  table { border-collapse: collapse; margin-top: 14px; } td { padding: 2px 18px 2px 0; } td:first-child { color: #8b9099; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, 120px); gap: 6px; }
+</style>
+<h1>PQuantum / Terminal</h1>
+<p>Every image is the output of generator.js for a random 256-bit seed. Click any token to open it below.</p>
+
+<h2>Single token</h2>
+<div class="single">
+  <img id="big" alt="">
+  <div>
+    <label>seed (0x + 64 hex)</label><input type="text" id="seed" spellcheck="false">
+    <div class="row" style="margin-top:8px">
+      <button id="rand">random seed</button>
+      <label style="margin:0"><input type="checkbox" id="lvl" checked> show level</label>
+      <label style="margin:0"><input type="checkbox" id="rev" checked> revealed</label>
+      <label style="margin:0"><input type="checkbox" id="fb"> fallback seed</label>
+    </div>
+    <div class="row">
+      <div><label>token id</label><input id="tid" type="number" min="1" value="417" style="width:110px"></div>
+      <div><label>level (bits)</label><input id="level" type="number" min="40" max="256" value="64" style="width:90px"></div>
+      <div><label>mint block</label><input id="blk" type="number" value="25182088" style="width:130px"></div>
+      <div><label>minted at (unix)</label><input id="ts" type="number" value="1799996640" style="width:140px"></div>
+    </div>
+    <table id="traits"></table>
+    <p id="size" style="margin-top:14px"></p>
+  </div>
+</div>
+
+<h2>Tiers <button id="retier">reroll</button></h2>
+<div id="tiers"></div>
+
+<h2>Wall <button id="rewall">reroll</button></h2>
+<div class="wall" id="wall"></div>
+
+<h2>120 px</h2>
+<div class="thumbs" id="thumbs"></div>
+
+<script src="data/traits.js"></script>
+<script src="data/primes.js"></script>
+<script src="generator.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  const rnd = () => "0x" + [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, "0")).join("");
+  const epochOf = id => { let e = 0; while (id > 8 * (2 ** (e + 1) - 1)) e++; return e; };
+  const uri = svg => "data:image/svg+xml," + encodeURIComponent(svg);
+  function sample(seed) {             // plausible chain data for a random token; only the seed decides the look
+    const id = 1 + Math.floor(Math.random() * 9000), e = epochOf(id);
+    return { tokenId: id, seed, revealed: true, fallbackSeed: false, level: 54 + 2 * e + Math.floor(Math.random() * Math.random() * 9),
+             epoch: e, mintedAt: 1799971200 + id * 61, mintBlock: 25180000 + id * 5 };
+  }
+  function open(t) {
+    $("seed").value = t.seed; $("tid").value = t.tokenId; $("level").value = t.level; $("blk").value = t.mintBlock; $("ts").value = t.mintedAt;
+    $("rev").checked = true; $("fb").checked = false; show(); scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function show() {
+    const id = Math.max(1, +$("tid").value || 1);
+    const t = { tokenId: id, seed: $("seed").value.trim(), revealed: $("rev").checked, fallbackSeed: $("fb").checked,
+                level: Math.min(256, Math.max(40, +$("level").value || 40)), epoch: epochOf(id), mintedAt: +$("ts").value || 0, mintBlock: +$("blk").value || 0 };
+    if (!/^(0x)?[0-9a-fA-F]{1,64}$/.test(t.seed)) return;
+    const svg = PQTerminal.render(t, { showLevel: $("lvl").checked });
+    $("big").src = uri(svg);
+    const tr = t.revealed ? PQTerminal.traits(t.seed) : { State: "Sealed" };
+    $("traits").innerHTML = Object.entries(tr).map(([k, v]) => `<tr><td>${k}</td><td>${v.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</td></tr>`).join("");
+    $("size").textContent = "SVG " + svg.length + " bytes";
+  }
+  function tile(t, parent) { const i = new Image(); i.src = uri(PQTerminal.render(t)); i.onclick = () => open(t); parent.appendChild(i); return i; }
+  function wall() {
+    $("wall").innerHTML = ""; $("thumbs").innerHTML = "";
+    for (let i = 0; i < 72; i++) { const t = sample(rnd()); tile(t, $("wall")); tile(t, $("thumbs")).style.width = "120px"; }
+  }
+  function tiers() {
+    $("tiers").innerHTML = "";
+    PQ_TRAITS.tier.values.forEach((v, ti) => {
+      const row = document.createElement("div"); row.className = "tier";
+      row.innerHTML = `<div>${v.name}<br><span style="color:#8b9099">${(100 * v.weight / 65536).toFixed(2)} %</span></div>`;
+      for (let n = 0; n < 6;) { const s = rnd(); if (PQTerminal.traitIndex(PQTerminal.seedBytes(s)).tier === ti) { tile(sample(s), row); n++; } }
+      $("tiers").appendChild(row);
+    });
+  }
+  ["seed", "tid", "level", "blk", "ts", "lvl", "rev", "fb"].forEach(id => $(id).addEventListener("input", show));
+  $("rand").onclick = () => { $("seed").value = rnd(); show(); };
+  $("rewall").onclick = wall; $("retier").onclick = tiers;
+  $("seed").value = rnd(); show(); tiers(); wall();
+</script>
+</html>
