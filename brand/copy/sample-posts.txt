@@ -1,0 +1,59 @@
+PQUANTUM / FIVE SAMPLE POSTS
+============================
+
+POST 1
+
+A lock is a discrete logarithm: two points G and P on an elliptic curve, find the number k with k·G = P.
+
+Wallet keys rest on the same problem at 256 bits. PQuantum locks start at 54 bits, small enough for a browser.
+   [216 / 280 characters]
+   Template: post-quote or plain text. 54 = START_BITS, marked 'check' in SPEC 3.1: confirm before posting.
+
+
+POST 2
+
++2 bits = twice the work.
+
+The floor rises 2 bits every epoch, and every epoch is twice as long as the one before: 8 NFTs, then 16, then 32.
+
+At the floor that is double the work per lock, for double the number of locks.
+   [220 / 280 characters]
+   Template: explainer or plain text. SPEC 9 (floor) and 10 (epoch sizes).
+
+
+POST 3
+
+Nobody can pause, upgrade or re-tune PQuantum.
+
+There is no owner and no admin key. Every address and every number is fixed when the contracts are deployed. That includes us.
+   [174 / 280 characters]
+   Template: post-announcement (this is its sample text). SPEC 2.1. Mainnet contracts only.
+
+
+POST 4
+
+Your lock is yours.
+
+The curve is derived from the chain id, the contract, your address, the level and a serial you pick. A solution copied from someone else's transaction opens nothing for the copier.
+   [201 / 280 characters]
+   Plain text. SPEC 5 and 8.2 step 8 (the lock is derived with miner = msg.sender).
+
+
+POST 5
+
+PQ supply, in full:
+
+- none at deployment, none to the deployer
+- minted when an NFT is burned
+- minted once into the permanent liquidity pool, when that pool opens
+
+There is no other mint.
+   [189 / 280 characters]
+   Plain text. SPEC 14. Replaces the looser 'PQ exists only by burning NFTs'.
+
+
+STAT POST (caption for x/post-stat-1600x900.png; numbers are SAMPLE DATA)
+
+Level: 68 bits.
+1,016 locks broken. Epoch 7.
+   [44 / 280 characters]

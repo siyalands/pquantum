@@ -1,0 +1,71 @@
+PQUANTUM / VOICE GUIDE
+======================
+
+TONE
+----
+Plain, exact, dry. We describe a mechanism; we do not sell one.
+- Say what the contract does, in the order it does it. If a sentence could not be checked against
+  docs/SPEC.md or the chain, cut it.
+- Short sentences. One fact per sentence. Numbers before adjectives.
+- Explain the mathematics in everyday words first, then give the symbol once: "find the number k
+  with k·G = P".
+- Calm about quantum computers. They are the reason the problem is interesting, not a threat we announce.
+  Never suggest that anyone's wallet is at risk because of PQuantum.
+- "We" for the people who wrote the code, never for the contracts. The contracts have no owner; say so
+  instead of promising how we will behave.
+- No urgency, no countdown language, no replies about price. If asked about price or returns: "We don't
+  comment on price. The rules are in the contracts."
+- No emoji, no hashtags, no all-caps words except labels on cards (CURRENT LEVEL) and symbols (PQ, NFT, ETH).
+
+WORDS TO USE
+------------
+lock            the discrete-log instance a miner has to solve
+break a lock    solve it (also: solve). Not crack, not hack
+level           the lock size the network currently requires, in bits
+bits            the size of a lock
+curve           elliptic curve; each lock has its own
+mint / burn     as the contracts use them
+epoch, floor    as in the SPEC: epochs of 8, 16, 32, ... NFTs; the floor rises 2 bits per epoch
+proof of work   lower case, three words
+browser miner, CPU, GPU
+NFT, PQ, ETH    PQ is the token symbol; PQuantum is the project and both contract names
+no owner, no admin keys, immutable    (mainnet contracts only)
+
+WORDS TO AVOID
+--------------
+quantum-proof, quantum-safe, quantum-resistant, post-quantum    PQuantum is none of these
+quantum computing as something we do     the miner is ordinary CPU and GPU code
+hack, crack, attack wallets, steal       we break our own small locks, nothing else
+hashrate, hashes                         there are no hashes to count; say "curve operations per second"
+earn, yield, rewards, returns, profit, investment, passive, APY
+moon, gem, alpha, degen, wagmi, LFG, early, don't miss, last chance
+revolutionary, first ever, game-changing, next-generation, unstoppable
+cheap, undervalued, floor price, market cap, pump, any price target
+guaranteed, risk-free, safe (about money)
+"PQ exists only by burning NFTs"         not true: one mint goes into the liquidity pool at its opening
+community-owned, DAO, governance         there is nothing to govern
+
+NUMBERS AND UNITS
+-----------------
+Bits        Numeral, space, unit: "68 bits". Adjective with a hyphen: "a 68-bit lock". Never "68b",
+            "68 Bit" or "68-bits". Fractions of a bit only when quoting the controller: "0.25 bit per mint".
+Work        "+2 bits = twice the work". For totals use powers of two or scientific notation with a unit:
+            "about 2^34 curve operations", "about 1.5 × 10^10 curve operations". Always "about".
+Counts      Thousands separator is a comma: 1,016 locks. No "1k", no "1.0K".
+ETH         Numeral, space, ETH: "0.000069 ETH". Write every decimal the contract uses; never round, never
+            use the Ξ sign, never convert to dollars.
+PQ          Numeral, space, PQ: "1,000 PQ". Do not write "$PQ" in posts from this account.
+Percent     "25 %" in tables and cards, "25 percent" in sentences. Basis points only when quoting the SPEC.
+Time        UTC, 24-hour, ISO date: "2026-12-11 14:00 UTC". Durations in s, min, h: "60 s", "10 min".
+Blocks      "block 21,400,000". Epochs and token ids as plain numerals: "epoch 7", "NFT 1,016".
+Addresses   Full, in monospace, or shortened as 0x1234…abcd (first 4 and last 4 hex digits, one ellipsis).
+Maths       k·G = P with the middle dot. y² = x³ − 3x + b with a real minus sign and superscripts.
+            Variables are single letters, never italic (the typeface has one voice).
+Ranges      En dash without spaces: 40–256 bits.
+Live data   Every live number carries its time or block: "Level: 68 bits (block 21,400,000)".
+
+SHAPE OF A POST
+---------------
+First line is the fact. Then at most three short paragraphs. The link, if any, is the last line and it is
+always pquantum.xyz. One card per post; the card repeats the first line, it does not add a second message.
+Threads are numbered 1/6, 2/6 on the card of the opener only.

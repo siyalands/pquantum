@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1180" viewBox="0 0 1600 1180">
+  <style>
+    @font-face{font-family:'IBM Plex Mono';font-weight:300;src:url('../fonts/IBMPlexMono-Light.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:400;src:url('../fonts/IBMPlexMono-Regular.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:500;src:url('../fonts/IBMPlexMono-Medium.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:600;src:url('../fonts/IBMPlexMono-SemiBold.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:700;src:url('../fonts/IBMPlexMono-Bold.ttf') format('truetype');}
+    text{font-family:'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;}
+    
+  </style>
+  <rect width="1600" height="1180" fill="#0C0D0F"/>
+  <g><rect x="80.000" y="88.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="80.000" y="64.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="86.000" y="82.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="86.000" y="70.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="98.000" y="94.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="98.000" y="58.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="104.000" y="88.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="104.000" y="64.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="110.000" y="82.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="110.000" y="70.000" width="6.000" height="6.000" fill="#FF4F2B"/></g><text x="136" y="90" font-size="24" font-weight="600" fill="#EDE9DF" letter-spacing="0.12em">PQUANTUM</text><text x="1520" y="90" font-size="22" font-weight="400" fill="#8D9196" text-anchor="end" letter-spacing="0.12em">COLOUR</text><rect x="80" y="124" width="1440" height="2" fill="#2C2F34"/>
+  <rect x="80.0" y="170.0" width="275.2" height="150" fill="#0C0D0F" stroke="#2C2F34" stroke-width="1.5"/><text x="80.0" y="350" font-size="20" font-weight="600" fill="#EDE9DF">Ink</text><text x="80.0" y="374" font-size="18" font-weight="400" fill="#EDE9DF">#0C0D0F</text><text x="80.0" y="396" font-size="14" font-weight="400" fill="#8D9196">ground, dark</text><rect x="371.2" y="170.0" width="275.2" height="150" fill="#16181B" stroke="#2C2F34" stroke-width="1.5"/><text x="371.2" y="350" font-size="20" font-weight="600" fill="#EDE9DF">Carbon</text><text x="371.2" y="374" font-size="18" font-weight="400" fill="#EDE9DF">#16181B</text><text x="371.2" y="396" font-size="14" font-weight="400" fill="#8D9196">panels on Ink</text><rect x="662.4" y="170.0" width="275.2" height="150" fill="#2C2F34" stroke="#2C2F34" stroke-width="1.5"/><text x="662.4" y="350" font-size="20" font-weight="600" fill="#EDE9DF">Rule</text><text x="662.4" y="374" font-size="18" font-weight="400" fill="#EDE9DF">#2C2F34</text><text x="662.4" y="396" font-size="14" font-weight="400" fill="#8D9196">hairlines, idle cells</text><rect x="953.6" y="170.0" width="275.2" height="150" fill="#8D9196" stroke="#2C2F34" stroke-width="1.5"/><text x="953.6" y="350" font-size="20" font-weight="600" fill="#EDE9DF">Ash</text><text x="953.6" y="374" font-size="18" font-weight="400" fill="#EDE9DF">#8D9196</text><text x="953.6" y="396" font-size="14" font-weight="400" fill="#8D9196">secondary text on dark</text><rect x="1244.8" y="170.0" width="275.2" height="150" fill="#EDE9DF" stroke="#2C2F34" stroke-width="1.5"/><text x="1244.8" y="350" font-size="20" font-weight="600" fill="#EDE9DF">Paper</text><text x="1244.8" y="374" font-size="18" font-weight="400" fill="#EDE9DF">#EDE9DF</text><text x="1244.8" y="396" font-size="14" font-weight="400" fill="#8D9196">text on dark; ground, light</text><rect x="80.0" y="422.0" width="275.2" height="150" fill="#D5D0C3" stroke="#2C2F34" stroke-width="1.5"/><text x="80.0" y="602" font-size="20" font-weight="600" fill="#EDE9DF">Mist</text><text x="80.0" y="626" font-size="18" font-weight="400" fill="#EDE9DF">#D5D0C3</text><text x="80.0" y="648" font-size="14" font-weight="400" fill="#8D9196">hairlines on Paper</text><rect x="371.2" y="422.0" width="275.2" height="150" fill="#5B5E63" stroke="#2C2F34" stroke-width="1.5"/><text x="371.2" y="602" font-size="20" font-weight="600" fill="#EDE9DF">Slate</text><text x="371.2" y="626" font-size="18" font-weight="400" fill="#EDE9DF">#5B5E63</text><text x="371.2" y="648" font-size="14" font-weight="400" fill="#8D9196">secondary text on light</text><rect x="662.4" y="422.0" width="275.2" height="150" fill="#FF4F2B" stroke="#2C2F34" stroke-width="1.5"/><text x="662.4" y="602" font-size="20" font-weight="600" fill="#EDE9DF">Lock</text><text x="662.4" y="626" font-size="18" font-weight="400" fill="#EDE9DF">#FF4F2B</text><text x="662.4" y="648" font-size="14" font-weight="400" fill="#8D9196">accent on dark: the lock point</text><rect x="953.6" y="422.0" width="275.2" height="150" fill="#C2330F" stroke="#2C2F34" stroke-width="1.5"/><text x="953.6" y="602" font-size="20" font-weight="600" fill="#EDE9DF">Lock Deep</text><text x="953.6" y="626" font-size="18" font-weight="400" fill="#EDE9DF">#C2330F</text><text x="953.6" y="648" font-size="14" font-weight="400" fill="#8D9196">accent on light</text>
+  <text x="80" y="720" font-size="20" font-weight="400" fill="#8D9196" letter-spacing="0.12em">TEXT PAIRS, WCAG 2 CONTRAST</text>
+  <rect x="80" y="750" width="150" height="48" fill="#0C0D0F" stroke="#2C2F34"/>
+  <text x="155" y="782" font-size="22" font-weight="500" fill="#EDE9DF" text-anchor="middle">k·G = P</text>
+  <text x="252" y="781" font-size="20" font-weight="400" fill="#EDE9DF">Paper on Ink</text>
+  <text x="550" y="781" font-size="20" font-weight="600" fill="#EDE9DF">16.04 : 1</text>
+  <text x="680" y="781" font-size="16" font-weight="400" fill="#8D9196">AAA</text>
+  <rect x="816" y="750" width="150" height="48" fill="#0C0D0F" stroke="#2C2F34"/>
+  <text x="891" y="782" font-size="22" font-weight="500" fill="#8D9196" text-anchor="middle">k·G = P</text>
+  <text x="988" y="781" font-size="20" font-weight="400" fill="#EDE9DF">Ash on Ink</text>
+  <text x="1286" y="781" font-size="20" font-weight="600" fill="#EDE9DF">6.13 : 1</text>
+  <text x="1416" y="781" font-size="16" font-weight="400" fill="#8D9196">AA</text>
+  <rect x="80" y="814" width="150" height="48" fill="#0C0D0F" stroke="#2C2F34"/>
+  <text x="155" y="846" font-size="22" font-weight="500" fill="#FF4F2B" text-anchor="middle">k·G = P</text>
+  <text x="252" y="845" font-size="20" font-weight="400" fill="#EDE9DF">Lock on Ink</text>
+  <text x="550" y="845" font-size="20" font-weight="600" fill="#EDE9DF">5.93 : 1</text>
+  <text x="680" y="845" font-size="16" font-weight="400" fill="#8D9196">AA</text>
+  <rect x="816" y="814" width="150" height="48" fill="#16181B" stroke="#2C2F34"/>
+  <text x="891" y="846" font-size="22" font-weight="500" fill="#EDE9DF" text-anchor="middle">k·G = P</text>
+  <text x="988" y="845" font-size="20" font-weight="400" fill="#EDE9DF">Paper on Carbon</text>
+  <text x="1286" y="845" font-size="20" font-weight="600" fill="#EDE9DF">14.67 : 1</text>
+  <text x="1416" y="845" font-size="16" font-weight="400" fill="#8D9196">AAA</text>
+  <rect x="80" y="878" width="150" height="48" fill="#16181B" stroke="#2C2F34"/>
+  <text x="155" y="910" font-size="22" font-weight="500" fill="#8D9196" text-anchor="middle">k·G = P</text>
+  <text x="252" y="909" font-size="20" font-weight="400" fill="#EDE9DF">Ash on Carbon</text>
+  <text x="550" y="909" font-size="20" font-weight="600" fill="#EDE9DF">5.61 : 1</text>
+  <text x="680" y="909" font-size="16" font-weight="400" fill="#8D9196">AA</text>
+  <rect x="816" y="878" width="150" height="48" fill="#16181B" stroke="#2C2F34"/>
+  <text x="891" y="910" font-size="22" font-weight="500" fill="#FF4F2B" text-anchor="middle">k·G = P</text>
+  <text x="988" y="909" font-size="20" font-weight="400" fill="#EDE9DF">Lock on Carbon</text>
+  <text x="1286" y="909" font-size="20" font-weight="600" fill="#EDE9DF">5.43 : 1</text>
+  <text x="1416" y="909" font-size="16" font-weight="400" fill="#8D9196">AA</text>
+  <rect x="80" y="942" width="150" height="48" fill="#EDE9DF" stroke="#2C2F34"/>
+  <text x="155" y="974" font-size="22" font-weight="500" fill="#0C0D0F" text-anchor="middle">k·G = P</text>
+  <text x="252" y="973" font-size="20" font-weight="400" fill="#EDE9DF">Ink on Paper</text>
+  <text x="550" y="973" font-size="20" font-weight="600" fill="#EDE9DF">16.04 : 1</text>
+  <text x="680" y="973" font-size="16" font-weight="400" fill="#8D9196">AAA</text>
+  <rect x="816" y="942" width="150" height="48" fill="#EDE9DF" stroke="#2C2F34"/>
+  <text x="891" y="974" font-size="22" font-weight="500" fill="#5B5E63" text-anchor="middle">k·G = P</text>
+  <text x="988" y="973" font-size="20" font-weight="400" fill="#EDE9DF">Slate on Paper</text>
+  <text x="1286" y="973" font-size="20" font-weight="600" fill="#EDE9DF">5.37 : 1</text>
+  <text x="1416" y="973" font-size="16" font-weight="400" fill="#8D9196">AA</text>
+  <rect x="80" y="1006" width="150" height="48" fill="#EDE9DF" stroke="#2C2F34"/>
+  <text x="155" y="1038" font-size="22" font-weight="500" fill="#C2330F" text-anchor="middle">k·G = P</text>
+  <text x="252" y="1037" font-size="20" font-weight="400" fill="#EDE9DF">Lock Deep on Paper</text>
+  <text x="550" y="1037" font-size="20" font-weight="600" fill="#EDE9DF">4.59 : 1</text>
+  <text x="680" y="1037" font-size="16" font-weight="400" fill="#8D9196">AA</text>
+  <rect x="816" y="1006" width="150" height="48" fill="#FF4F2B" stroke="#2C2F34"/>
+  <text x="891" y="1038" font-size="22" font-weight="500" fill="#0C0D0F" text-anchor="middle">k·G = P</text>
+  <text x="988" y="1037" font-size="20" font-weight="400" fill="#EDE9DF">Ink on Lock</text>
+  <text x="1286" y="1037" font-size="20" font-weight="600" fill="#EDE9DF">5.93 : 1</text>
+  <text x="1416" y="1037" font-size="16" font-weight="400" fill="#8D9196">AA</text>
+  <rect x="80" y="1070" width="150" height="48" fill="#EDE9DF" stroke="#2C2F34"/>
+  <text x="155" y="1102" font-size="22" font-weight="500" fill="#FF4F2B" text-anchor="middle">k·G = P</text>
+  <text x="252" y="1101" font-size="20" font-weight="400" fill="#EDE9DF">Lock on Paper</text>
+  <text x="550" y="1101" font-size="20" font-weight="600" fill="#EDE9DF">2.70 : 1</text>
+  <text x="680" y="1101" font-size="16" font-weight="400" fill="#FF4F2B">fail: not for text</text>
+</svg>

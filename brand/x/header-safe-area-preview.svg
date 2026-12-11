@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="870" viewBox="0 0 1600 870">
+  <style>
+    @font-face{font-family:'IBM Plex Mono';font-weight:300;src:url('../fonts/IBMPlexMono-Light.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:400;src:url('../fonts/IBMPlexMono-Regular.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:500;src:url('../fonts/IBMPlexMono-Medium.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:600;src:url('../fonts/IBMPlexMono-SemiBold.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:700;src:url('../fonts/IBMPlexMono-Bold.ttf') format('truetype');}
+    text{font-family:'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;}
+    
+  </style>
+  <rect width="1600" height="870" fill="#000000"/>
+  <image href="header-1500x500.png" x="50" y="90" width="1500" height="500"/>
+  <g transform="translate(50,90)">
+  <defs><clipPath id="hc"><rect width="1500" height="500"/></clipPath><clipPath id="ac"><circle cx="207" cy="500" r="167"/></clipPath></defs>
+  <rect x="0" y="0" width="1500" height="60" fill="#FF4F2B" fill-opacity="0.28" stroke="#FF4F2B" stroke-width="2"/>
+  <rect x="0" y="440" width="1500" height="60" fill="#FF4F2B" fill-opacity="0.28" stroke="#FF4F2B" stroke-width="2"/>
+  <rect x="0" y="60" width="60" height="380" fill="#FF4F2B" fill-opacity="0.28" stroke="#FF4F2B" stroke-width="2"/>
+  <rect x="1440" y="60" width="60" height="380" fill="#FF4F2B" fill-opacity="0.28" stroke="#FF4F2B" stroke-width="2"/>
+  <rect x="60" y="270" width="420" height="170" fill="#FF4F2B" fill-opacity="0.28" stroke="#FF4F2B" stroke-width="2"/>
+  <circle cx="110" cy="110" r="52" fill="#FF4F2B" fill-opacity="0.28" stroke="#FF4F2B" stroke-width="2"/>
+  <circle cx="1390" cy="110" r="52" fill="#FF4F2B" fill-opacity="0.28" stroke="#FF4F2B" stroke-width="2"/>
+  <circle cx="1260" cy="110" r="52" fill="#FF4F2B" fill-opacity="0.28" stroke="#FF4F2B" stroke-width="2"/>
+  <circle cx="207" cy="500" r="177" fill="#000"/>
+  <image href="avatar-400.png" x="40" y="333" width="334" height="334" clip-path="url(#ac)"/>
+  <rect x="500" y="70" width="930" height="360" fill="none" stroke="#EDE9DF" stroke-width="2" stroke-dasharray="10 8"/>
+  <text x="1424" y="92" font-size="16" font-weight="500" fill="#EDE9DF" text-anchor="end">SAFE: x 500–1430, y 70–430</text>
+  </g>
+  <text x="50" y="56" font-size="24" font-weight="600" fill="#EDE9DF">X header 1500 × 500, safe-area overlay</text>
+  <text x="1550" y="56" font-size="20" font-weight="400" fill="#FF4F2B" text-anchor="end">red = may be covered or trimmed</text>
+  <text x="50" y="800" font-size="18" font-weight="400" fill="#8D9196">Top and bottom 60 px: trimmed on some screens.   Bottom-left: profile picture (desktop size shown; it hangs half below the header).</text>
+  <text x="50" y="832" font-size="18" font-weight="400" fill="#8D9196">Circles at the top: back, search and menu buttons on phones.   Dashed box: everything that must be read stays inside it.</text>
+</svg>

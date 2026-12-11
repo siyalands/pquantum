@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1180" viewBox="0 0 1600 1180">
+  <style>
+    @font-face{font-family:'IBM Plex Mono';font-weight:300;src:url('../fonts/IBMPlexMono-Light.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:400;src:url('../fonts/IBMPlexMono-Regular.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:500;src:url('../fonts/IBMPlexMono-Medium.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:600;src:url('../fonts/IBMPlexMono-SemiBold.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:700;src:url('../fonts/IBMPlexMono-Bold.ttf') format('truetype');}
+    text{font-family:'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;}
+    
+  </style>
+  <rect width="1600" height="1180" fill="#0C0D0F"/>
+  <g><rect x="80.000" y="88.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="80.000" y="64.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="86.000" y="82.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="86.000" y="70.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="98.000" y="94.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="98.000" y="58.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="104.000" y="88.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="104.000" y="64.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="110.000" y="82.000" width="6.000" height="6.000" fill="#EDE9DF"/><rect x="110.000" y="70.000" width="6.000" height="6.000" fill="#FF4F2B"/></g><text x="136" y="90" font-size="24" font-weight="600" fill="#EDE9DF" letter-spacing="0.12em">PQUANTUM</text><text x="1520" y="90" font-size="22" font-weight="400" fill="#8D9196" text-anchor="end" letter-spacing="0.12em">TYPE</text><rect x="80" y="124" width="1440" height="2" fill="#2C2F34"/>
+  <text x="80" y="300" font-size="132" font-weight="600" fill="#EDE9DF" letter-spacing="-0.02em" word-spacing="-0.18em">IBM Plex Mono</text>
+  <text x="80" y="356" font-size="20" font-weight="400" fill="#8D9196">One family for everything. SIL Open Font License 1.1. Source: Google Fonts (github.com/google/fonts, ofl/ibmplexmono).</text>
+  <text x="80" y="440" font-size="34" font-weight="700" fill="#EDE9DF">k·G = P  0123456789  54 bits</text>
+  <text x="760" y="440" font-size="20" font-weight="500" fill="#EDE9DF">Bold 700</text>
+  <text x="960" y="440" font-size="20" font-weight="400" fill="#8D9196">figures, the PQ of the wordmark</text>
+  <text x="80" y="502" font-size="34" font-weight="600" fill="#EDE9DF">k·G = P  0123456789  54 bits</text>
+  <text x="760" y="502" font-size="20" font-weight="500" fill="#EDE9DF">SemiBold 600</text>
+  <text x="960" y="502" font-size="20" font-weight="400" fill="#8D9196">headlines</text>
+  <text x="80" y="564" font-size="34" font-weight="500" fill="#EDE9DF">k·G = P  0123456789  54 bits</text>
+  <text x="760" y="564" font-size="20" font-weight="500" fill="#EDE9DF">Medium 500</text>
+  <text x="960" y="564" font-size="20" font-weight="400" fill="#8D9196">quotes, emphasis, links</text>
+  <text x="80" y="626" font-size="34" font-weight="400" fill="#EDE9DF">k·G = P  0123456789  54 bits</text>
+  <text x="760" y="626" font-size="20" font-weight="500" fill="#EDE9DF">Regular 400</text>
+  <text x="960" y="626" font-size="20" font-weight="400" fill="#8D9196">body, labels, the uantum of the wordmark</text>
+  <text x="80" y="688" font-size="34" font-weight="300" fill="#EDE9DF">k·G = P  0123456789  54 bits</text>
+  <text x="760" y="688" font-size="20" font-weight="500" fill="#EDE9DF">Light 300</text>
+  <text x="960" y="688" font-size="20" font-weight="400" fill="#8D9196">reserve; large sizes only</text>
+  <rect x="80" y="730" width="1440" height="2" fill="#2C2F34"/>
+  <text x="80" y="840" font-size="18" font-weight="400" fill="#8D9196" letter-spacing="0.12em">HEADLINE</text>
+  <text x="250" y="840" font-size="88" font-weight="600" fill="#EDE9DF" letter-spacing="-0.01em" word-spacing="-0.18em">Break the lock.</text>
+  <text x="1520" y="840" font-size="16" font-weight="400" fill="#8D9196" text-anchor="end">SemiBold 88-112 / tracking -0.01em / word -0.18em</text>
+  <text x="80" y="936" font-size="18" font-weight="400" fill="#8D9196" letter-spacing="0.12em">QUOTE</text>
+  <text x="250" y="936" font-size="56" font-weight="500" fill="#EDE9DF" letter-spacing="-0.01em" word-spacing="-0.18em">Two more bits is twice the work.</text>
+  <text x="1520" y="936" font-size="16" font-weight="400" fill="#8D9196" text-anchor="end">Medium 56-62 / line 1.35</text>
+  <text x="80" y="1012" font-size="18" font-weight="400" fill="#8D9196" letter-spacing="0.12em">BODY</text>
+  <text x="250" y="1012" font-size="32" font-weight="400" fill="#EDE9DF">Each broken lock mints an NFT.</text>
+  <text x="1520" y="1012" font-size="16" font-weight="400" fill="#8D9196" text-anchor="end">Regular 30-36 / line 1.5 / Ash or Paper</text>
+  <text x="80" y="1072" font-size="18" font-weight="400" fill="#8D9196" letter-spacing="0.12em">LABEL</text>
+  <text x="250" y="1072" font-size="22" font-weight="400" fill="#8D9196" letter-spacing="0.12em">CURRENT LEVEL</text>
+  <text x="1520" y="1072" font-size="16" font-weight="400" fill="#8D9196" text-anchor="end">Regular 20-26 / capitals / tracking 0.12em / Ash</text>
+  <text x="80" y="1120" font-size="18" font-weight="400" fill="#8D9196">Fallback stack: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace.   Every glyph is 0.6 em wide.</text>
+</svg>

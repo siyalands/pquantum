@@ -1,0 +1,88 @@
+PQUANTUM / X PROFILE COPY  (@pquantumxyz)
+==========================================
+
+Everything below is checked against docs/SPEC.md v1.1. Character counts are Python len() of the text
+(X counts any link as 23 characters, so the real count of a post with pquantum.xyz is 11 higher at most).
+
+DISPLAY NAME (X limit 50)
+-------------------------
+1. PQuantum
+   [8 / 50 characters]
+
+2. PQuantum (PQ)
+   [13 / 50 characters]
+
+3. PQuantum / break the lock
+   [25 / 50 characters]
+
+Recommended: 1. The handle and the avatar already say the rest.
+
+BIO (X limit 160)
+-----------------
+1. Proof of work on Ethereum: break a small elliptic-curve lock in your browser and mint an NFT. Difficulty is counted in bits. No owner, no admin keys.
+   [149 / 160 characters]
+
+2. Mine in your browser by solving a discrete logarithm on a curve derived from your own address. Each broken lock mints an NFT. Immutable contracts, no owner.
+   [156 / 160 characters]
+
+3. A live gauge of curve-breaking power. Locks are small elliptic curves; the level is their size in bits. Break one, mint an NFT. Burn NFTs to mint PQ. No owner.
+   [159 / 160 characters]
+
+Recommended: 1.
+
+LOCATION AND LINK
+-----------------
+1. Location: Ethereum                 Link: pquantum.xyz
+2. Location: y² = x³ − 3x + b         Link: pquantum.xyz
+3. Location: chain id 1               Link: pquantum.xyz      (only once the mainnet contracts are deployed)
+
+Recommended: 1 until mainnet, then 3 if you like the dryness. The link field is always the bare domain;
+do not point it at a mint or swap page.
+
+PINNED POST (X limit 280)
+-------------------------
+Option 1
+
+PQuantum is proof of work where the work is breaking a lock.
+
+Your address gets its own small elliptic curve. Your browser finds the secret number that opens it, and the contract mints an NFT.
+
+Locks are sized in bits. No owner, no admin keys.
+
+pquantum.xyz
+   [257 / 280 characters]
+
+Option 2
+
+Wallet keys are safe because one maths problem on elliptic curves is too hard. A quantum computer would solve it.
+
+PQuantum shrinks that problem until a browser can solve it, and makes it proof of work. The size the network mines at, in bits, is public.
+
+pquantum.xyz
+   [267 / 280 characters]
+
+Option 3
+
+How PQuantum works:
+
+1. A curve and a lock point are derived from your address.
+2. Your browser finds k with k·G = P.
+3. The contract checks k and mints an NFT.
+4. Burn an NFT and the token contract mints PQ.
+
+No owner, no admin keys, nothing upgradable.
+
+pquantum.xyz
+   [268 / 280 characters]
+
+Recommended: option 1 with the explainer card (x/post-explainer-1600x900.png) attached.
+
+NOTES ON ACCURACY
+-----------------
+- Do not write that PQ exists ONLY by burning NFTs. SPEC section 14: supply is created in exactly two ways,
+  by Collection.burn and once by the hook (launchMint) into the permanent liquidity position when the pool
+  opens. True statements: 'no PQ exists at deployment', 'the deployer receives no PQ', 'burning an NFT mints PQ'.
+- 'No owner, no admin keys' is true of the mainnet contracts. The testnet variants have a sweep for one fixed
+  address (SPEC 2.1, 28); do not use the phrase about a testnet deployment.
+- PQuantum is not 'quantum-resistant' or 'post-quantum' cryptography and nothing here should suggest it.
+- None of the copy says mining is open. Add dates only when they are fixed on-chain (MINT_START).

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="620" viewBox="0 0 1600 620">
+  <style>
+    @font-face{font-family:'IBM Plex Mono';font-weight:300;src:url('../fonts/IBMPlexMono-Light.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:400;src:url('../fonts/IBMPlexMono-Regular.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:500;src:url('../fonts/IBMPlexMono-Medium.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:600;src:url('../fonts/IBMPlexMono-SemiBold.ttf') format('truetype');}
+    @font-face{font-family:'IBM Plex Mono';font-weight:700;src:url('../fonts/IBMPlexMono-Bold.ttf') format('truetype');}
+    text{font-family:'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;}
+    
+  </style>
+  <defs><clipPath id="c" clipPathUnits="objectBoundingBox"><circle cx="0.5" cy="0.5" r="0.5"/></clipPath></defs>
+  <rect width="800" height="620" fill="#000000"/><rect x="800" width="800" height="620" fill="#FFFFFF"/>
+  <text x="60" y="70" font-size="22" font-weight="500" fill="#E7E9EA">X dark theme</text>
+  <rect x="60" y="110" width="400" height="400" fill="none" stroke="#2F3336" stroke-dasharray="6 6"/>
+  <image href="avatar-400.png" x="60" y="110" width="400" height="400" clip-path="url(#c)"/>
+  <circle cx="260" cy="310" r="200" fill="none" stroke="#2F3336" stroke-width="1.5"/>
+  <text x="60" y="548" font-size="18" font-weight="400" fill="#E7E9EA">400 px, circle crop (dashed: uploaded square)</text>
+  <image href="avatar-400.png" x="540" y="110" width="134" height="134" clip-path="url(#c)"/>
+  <circle cx="607.0" cy="177.0" r="67.0" fill="none" stroke="#2F3336" stroke-width="1"/>
+  <text x="690" y="183.0" font-size="18" font-weight="400" fill="#E7E9EA">134 px</text>
+  <image href="avatar-400.png" x="540" y="270" width="96" height="96" clip-path="url(#c)"/>
+  <circle cx="588.0" cy="318.0" r="48.0" fill="none" stroke="#2F3336" stroke-width="1"/>
+  <text x="652" y="324.0" font-size="18" font-weight="400" fill="#E7E9EA">96 px</text>
+  <image href="avatar-400.png" x="540" y="392" width="48" height="48" clip-path="url(#c)"/>
+  <circle cx="564.0" cy="416.0" r="24.0" fill="none" stroke="#2F3336" stroke-width="1"/>
+  <text x="604" y="422.0" font-size="18" font-weight="400" fill="#E7E9EA">48 px</text>
+  <image href="avatar-400.png" x="540" y="466" width="32" height="32" clip-path="url(#c)"/>
+  <circle cx="556.0" cy="482.0" r="16.0" fill="none" stroke="#2F3336" stroke-width="1"/>
+  <text x="588" y="488.0" font-size="18" font-weight="400" fill="#E7E9EA">32 px</text>
+  <text x="860" y="70" font-size="22" font-weight="500" fill="#0F1419">X light theme</text>
+  <rect x="860" y="110" width="400" height="400" fill="none" stroke="#CFD9DE" stroke-dasharray="6 6"/>
+  <image href="avatar-400.png" x="860" y="110" width="400" height="400" clip-path="url(#c)"/>
+  <circle cx="1060" cy="310" r="200" fill="none" stroke="#CFD9DE" stroke-width="1.5"/>
+  <text x="860" y="548" font-size="18" font-weight="400" fill="#0F1419">400 px, circle crop (dashed: uploaded square)</text>
+  <image href="avatar-400.png" x="1340" y="110" width="134" height="134" clip-path="url(#c)"/>
+  <circle cx="1407.0" cy="177.0" r="67.0" fill="none" stroke="#CFD9DE" stroke-width="1"/>
+  <text x="1490" y="183.0" font-size="18" font-weight="400" fill="#0F1419">134 px</text>
+  <image href="avatar-400.png" x="1340" y="270" width="96" height="96" clip-path="url(#c)"/>
+  <circle cx="1388.0" cy="318.0" r="48.0" fill="none" stroke="#CFD9DE" stroke-width="1"/>
+  <text x="1452" y="324.0" font-size="18" font-weight="400" fill="#0F1419">96 px</text>
+  <image href="avatar-400.png" x="1340" y="392" width="48" height="48" clip-path="url(#c)"/>
+  <circle cx="1364.0" cy="416.0" r="24.0" fill="none" stroke="#CFD9DE" stroke-width="1"/>
+  <text x="1404" y="422.0" font-size="18" font-weight="400" fill="#0F1419">48 px</text>
+  <image href="avatar-400.png" x="1340" y="466" width="32" height="32" clip-path="url(#c)"/>
+  <circle cx="1356.0" cy="482.0" r="16.0" fill="none" stroke="#CFD9DE" stroke-width="1"/>
+  <text x="1388" y="488.0" font-size="18" font-weight="400" fill="#0F1419">32 px</text>
+</svg>
