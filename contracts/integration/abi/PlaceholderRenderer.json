@@ -1,0 +1,99 @@
+[
+  {
+    "type": "constructor",
+    "inputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "IS_PLACEHOLDER",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
+    "name": "contractURI",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "string",
+        "internalType": "string"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
+    "name": "tokenURI",
+    "inputs": [
+      {
+        "name": "token",
+        "type": "tuple",
+        "internalType": "struct IRenderer.TokenData",
+        "components": [
+          {
+            "name": "tokenId",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "seed",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "revealed",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "fallbackSeed",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "level",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "epoch",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "mintedAt",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "mintBlock",
+            "type": "uint64",
+            "internalType": "uint64"
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "string",
+        "internalType": "string"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "error",
+    "name": "MainnetForbidden",
+    "inputs": []
+  }
+]

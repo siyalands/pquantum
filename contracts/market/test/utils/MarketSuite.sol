@@ -38,7 +38,10 @@ abstract contract MarketSuite is MarketFixture {
         assertEq(hook.COLLECTION(), address(collection));
         assertEq(hook.WETH(), weth);
         assertEq(hook.PROJECT(), project);
-        assertEq(hook.CAP_PER_BLOCK(), CAP);
+        assertEq(hook.CAP_DIVISOR(), 125);
+        assertEq(hook.OPEN_GAS_FLOOR(), 500_000);
+        assertEq(hook.capNow(), 0, "no cap while there is no pool");
+        assertEq(hook.launchLiquidity(), 0);
         assertEq(hook.LAUNCH_PRICE(), 0.000005 ether);
         assertEq(hook.INIT_SQRT_PRICE_X96(), REFERENCE_SQRT_PRICE, "sqrt price of 200 000 TOKEN per ETH");
         assertEq(hook.SHIFT_Q96(), 78834968213693974763009544974);
@@ -61,33 +64,45 @@ abstract contract MarketSuite is MarketFixture {
         assertEq(token.totalSupply(), 0, "nothing exists at deployment");
         assertEq(token.decimals(), 18);
         assertFalse(token.launchMinted());
+        assertEq(token.name(), "PQuantum");
+        assertEq(token.symbol(), "PQ");
+        // The ERC-20 name is also the EIP-712 domain name of `permit` (version "1").
+        (, string memory domainName, string memory domainVersion, uint256 domainChain, address domainContract,,) =
+            token.eip712Domain();
+        assertEq(domainName, "PQuantum");
+        assertEq(domainVersion, "1");
+        assertEq(domainChain, block.chainid);
+        assertEq(domainContract, address(token));
+        assertEq(
+            token.DOMAIN_SEPARATOR(),
+            keccak256(
+                abi.encode(
+                    keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                    keccak256("PQuantum"),
+                    keccak256("1"),
+                    block.chainid,
+                    address(token)
+                )
+            )
+        );
     }
 
     function test_deploy_hookRevertsWithoutFlagBits() public {
         vm.expectRevert(IHook.BadDeployment.selector);
-        new Hook(address(manager), address(token), address(collection), weth, project, CAP);
+        new Hook(address(manager), address(token), address(collection), weth, project);
     }
 
     function test_deploy_hookRevertsOnBadArguments() public {
-        assertFalse(_tryHook(address(0), address(token), address(collection), weth, project, CAP));
-        assertFalse(_tryHook(address(manager), address(0), address(collection), weth, project, CAP));
-        assertFalse(_tryHook(address(manager), address(token), address(0), weth, project, CAP));
-        assertFalse(_tryHook(address(manager), address(token), address(collection), address(0), project, CAP));
-        assertFalse(_tryHook(address(manager), address(token), address(collection), weth, address(0), CAP));
-        assertFalse(_tryHook(address(manager), address(token), address(collection), weth, project, 0));
-        assertFalse(
-            _tryHook(
-                address(manager), address(token), address(collection), weth, project, uint256(type(uint96).max) + 1
-            )
-        );
-        assertTrue(_tryHook(address(manager), address(token), address(collection), weth, bob, CAP));
+        assertFalse(_tryHook(address(0), address(token), address(collection), weth, project));
+        assertFalse(_tryHook(address(manager), address(0), address(collection), weth, project));
+        assertFalse(_tryHook(address(manager), address(token), address(0), weth, project));
+        assertFalse(_tryHook(address(manager), address(token), address(collection), address(0), project));
+        assertFalse(_tryHook(address(manager), address(token), address(collection), weth, address(0)));
+        assertTrue(_tryHook(address(manager), address(token), address(collection), weth, bob));
     }
 
-    function _tryHook(address pm, address tok, address col, address weth_, address proj, uint256 cap)
-        internal
-        returns (bool ok)
-    {
-        bytes memory initCode = abi.encodePacked(type(Hook).creationCode, abi.encode(pm, tok, col, weth_, proj, cap));
+    function _tryHook(address pm, address tok, address col, address weth_, address proj) internal returns (bool ok) {
+        bytes memory initCode = abi.encodePacked(type(Hook).creationCode, abi.encode(pm, tok, col, weth_, proj));
         (, bytes32 salt) = HookMiner.find(HookMiner.CREATE2_DEPLOYER, 0x2ACC, keccak256(initCode), 0);
         bytes memory ret;
         (ok, ret) = HookMiner.CREATE2_DEPLOYER.call(abi.encodePacked(salt, initCode));
@@ -105,7 +120,7 @@ abstract contract MarketSuite is MarketFixture {
         // with a hook that names this very deployment
         CreateDeployer deployer = new CreateDeployer();
         address predicted = vm.computeCreateAddress(address(deployer), 1);
-        (address h,) = _create2(_hookInitCode(predicted, address(collection), project, CAP));
+        (address h,) = _create2(_hookInitCode(predicted, address(collection), project));
         vm.expectRevert();
         _deployToken(deployer, "T", "T", h, makeAddr("market.test.otherCollection"));
         // ... while the right collection is accepted at that very address
@@ -445,24 +460,74 @@ abstract contract MarketSuite is MarketFixture {
         // gate not reached
         assertTrue(collection.pushEth{value: 1 ether}());
         // collection views broken
-        collection.setBroken(true, true);
+        collection.setBroken(true);
         assertTrue(collection.pushEth{value: 1 ether}());
         assertFalse(hook.launched());
         assertEq(hook.launchReserve(), 1.5 ether);
         // starved of gas: the push still succeeds or fails as a whole, and never leaves a half-open pool
-        collection.setBroken(false, false);
+        collection.setBroken(false);
         collection.setTotalMinted(GATE);
         for (uint256 g = 30_000; g < 700_000; g += 10_000) {
             if (hook.launched()) break;
             uint256 reserveBefore = hook.launchReserve();
+            uint256 gasBefore = gasleft();
             (bool ok,) = address(collection).call{value: 0.01 ether, gas: g}(abi.encodeCall(collection.pushEth, ()));
+            uint256 used = gasBefore - gasleft();
             if (!hook.launched()) {
                 assertEq(_sqrtPrice(), 0, "no pool unless fully opened");
                 if (!ok) assertEq(hook.launchReserve(), reserveBefore);
+                // The gas floor: an opening that cannot succeed is not started, so nothing is burned on it.
+                assertLt(used, 100_000, "no gas burned on an attempt that cannot succeed");
+                assertLt(g, 520_000, "with the floor's gas in receive() the pool does open");
             }
             _assertAccounting();
         }
         assertTrue(hook.launched(), "opens once enough gas is supplied");
+    }
+
+    function _pushWithGas(uint256 value, uint256 gasLimit) internal returns (uint256 used) {
+        uint256 gasBefore = gasleft();
+        (bool ok,) = address(collection).call{value: value, gas: gasLimit}(abi.encodeCall(collection.pushEth, ()));
+        used = gasBefore - gasleft();
+        assertTrue(ok, "push failed");
+    }
+
+    function test_open_lazySkippedBelowTheGasFloor() public {
+        collection.pushEth{value: 4 ether}();
+        // An ordinary push before the gate, with less than the floor: accounting only.
+        uint256 ordinary = _pushWithGas(0.01 ether, 300_000);
+        // The same push with plenty of gas makes the attempt, which fails at the gate check (a few thousand gas).
+        uint256 attempted = _pushWithGas(0.01 ether, 2_000_000);
+        assertGt(attempted, ordinary + 2_000, "above the floor the attempt is made");
+        assertLt(attempted, ordinary + 12_000, "and it is cheap when the gate is not reached");
+
+        // Gate reached, but receive() is left with less than OPEN_GAS_FLOOR: no attempt, the push costs what
+        // any push costs, and the pool stays closed.
+        collection.setTotalMinted(GATE);
+        uint256 starved = _pushWithGas(0.01 ether, 480_000);
+        assertFalse(hook.launched(), "below the floor nothing is attempted");
+        assertApproxEqAbs(starved, ordinary, 300, "no gas spent on the opening");
+        assertEq(_sqrtPrice(), 0);
+        assertEq(hook.launchReserve(), 3 ether + 3 * 0.0075 ether);
+
+        // With the floor's worth of gas left in receive() the pool opens inside the push.
+        uint256 opening = _pushWithGas(0.01 ether, 540_000);
+        assertTrue(hook.launched(), "above the floor the pool opens");
+        assertLt(opening, 480_000, "the opening fits under the floor with the 63/64 rule applied");
+        assertEq(token.launchSupply(), (3 ether + 4 * 0.0075 ether) * 1e18 / hook.LAUNCH_PRICE());
+        _assertAccounting();
+    }
+
+    function test_open_explicitCallIgnoresTheGasFloor() public {
+        // The floor guards the lazy attempt only: openPool() itself runs with whatever gas it is given.
+        collection.pushEth{value: 8 ether}();
+        collection.setTotalMinted(GATE);
+        uint256 gasBefore = gasleft();
+        hook.openPool{gas: 450_000}();
+        uint256 used = gasBefore - gasleft();
+        assertTrue(hook.launched());
+        // What the floor has to cover: the self-call gets 63/64 of at least OPEN_GAS_FLOOR.
+        assertLt(used + 30_000, hook.OPEN_GAS_FLOOR() * 63 / 64, "margin between the opening's cost and the floor");
     }
 
     function test_open_onlyCollectionPushTriggersLazily() public {
@@ -517,7 +582,7 @@ abstract contract MarketSuite is MarketFixture {
         // Deployment-time race: the hook address is predictable before the hook has code.
         MockCollection col = new MockCollection();
         address futureToken = makeAddr("market.test.futureToken");
-        bytes memory initCode = _hookInitCode(futureToken, address(col), project, CAP);
+        bytes memory initCode = _hookInitCode(futureToken, address(col), project);
         (address futureHook,) = HookMiner.find(HookMiner.CREATE2_DEPLOYER, 0x2ACC, keccak256(initCode), 0);
         assertEq(futureHook.code.length, 0);
         PoolKey memory k = key;
@@ -817,12 +882,13 @@ abstract contract MarketSuite is MarketFixture {
         uint256 q = hook.queue();
         uint256 supply = token.totalSupply();
         uint160 start = _sqrtPrice();
+        uint256 cap = hook.capNow();
 
         Res memory r = _buyback();
         assertEq(r.bbEvents, 1);
         assertEq(r.feeEvents, 0, "no fee on the hook's own swap");
         assertEq(_sqrtPrice(), _limitFrom(start), "stops exactly 1 % above the block-start price");
-        assertLt(r.bbSpent, CAP, "the price limit was the tighter one");
+        assertLt(r.bbSpent, cap, "the price limit was the tighter one");
         assertApproxEqRel(r.bbSpent, 6 ether * 4988 / 1_000_000, 0.01e18); // reserve * (sqrt(1.01) - 1)
         assertEq(hook.queue(), q - r.bbSpent);
         assertEq(token.totalSupply(), supply - r.bbBurned);
@@ -855,11 +921,16 @@ abstract contract MarketSuite is MarketFixture {
         collection.pushEth{value: 2 ether}();
         _giveTokens(alice, 500_000e18);
 
-        // A sell moves the price down 10 %: the price limit is far away, the ETH cap binds.
+        // A sell moves the price down 10 %: the price limit is far away, the ETH cap binds. The cap is 1/125
+        // of the pool's ETH at the price before the sell.
+        uint256 cap = hook.capNow();
+        assertEq(cap, _capFor(_sqrtPrice()));
+        assertApproxEqRel(cap, 6 ether / CAP_DIVISOR, 1e12);
         Res memory r = _sellExactIn(alice, 60_000e18);
-        assertEq(r.bbSpent, CAP, "exactly CAP_PER_BLOCK");
+        assertEq(r.bbSpent, cap, "exactly the cap");
         (, uint256 spentInBlock,) = hook.capState();
-        assertEq(spentInBlock, CAP);
+        assertEq(spentInBlock, cap);
+        assertEq(hook.capNow(), cap, "the sell did not change this block's cap");
 
         // The cap is shared by everything in the block.
         r = _sellExactIn(alice, 60_000e18);
@@ -872,9 +943,11 @@ abstract contract MarketSuite is MarketFixture {
         // A new block starts a new allowance, measured from the new block-start price.
         _nextBlock();
         uint160 start = _sqrtPrice();
+        cap = hook.capNow();
+        assertEq(cap, _capFor(start), "the new block's cap follows the new block-start price");
         r = _buyback();
         assertGt(r.bbSpent, 0);
-        assertLe(r.bbSpent, CAP);
+        assertLe(r.bbSpent, cap);
         assertEq(_sqrtPrice(), _limitFrom(start));
         (, spentInBlock,) = hook.capState();
         assertEq(spentInBlock, r.bbSpent, "reset, then spent again");
@@ -887,12 +960,14 @@ abstract contract MarketSuite is MarketFixture {
         // Small queue: each sell adds a little fee, the buyback spends it; the block total stays under the cap.
         uint256 total;
         uint160 start = _sqrtPrice();
+        uint256 cap = hook.capNow();
         for (uint256 i = 0; i < 6; i++) {
             Res memory r = _sellExactIn(alice, 40_000e18);
             total += r.bbSpent;
             assertGe(_sqrtPrice(), _limitFrom(start), "never more than 1 % above the block start");
         }
-        assertLe(total, CAP);
+        assertLe(total, cap);
+        assertEq(hook.capNow(), cap);
         (, uint256 spentInBlock,) = hook.capState();
         assertEq(spentInBlock, total);
         _assertAccounting();
@@ -904,7 +979,7 @@ abstract contract MarketSuite is MarketFixture {
         uint256 dust = hook.queue();
         Res memory r = _sellExactIn(alice, 10_000e18);
         uint256 added = r.fee - r.fee * 2500 / BPS;
-        assertLt(dust + added, CAP);
+        assertLt(dust + added, hook.capNow());
         assertEq(r.bbSpent, dust + added, "the whole queue, and not a wei more");
         assertEq(hook.queue(), 0);
         assertGe(address(hook).balance, hook.projectDue());
@@ -976,6 +1051,7 @@ abstract contract MarketSuite is MarketFixture {
         collection.pushEth{value: 1 ether}();
         _giveTokens(alice, 500_000e18);
         uint256 q = hook.queue();
+        uint256 cap = hook.capNow();
         vm.recordLogs();
         vm.prank(alice);
         router.swapAfterSync(key, _params(false, -10_000e18));
@@ -989,7 +1065,7 @@ abstract contract MarketSuite is MarketFixture {
         // it triggers the buyback.
         r = _sellExactIn(alice, 10_000e18);
         assertEq(r.bbEvents, 1);
-        assertEq(r.bbSpent, CAP);
+        assertEq(r.bbSpent, cap);
     }
 
     function test_buyback_skippedWhenThePoolManagerCannotDeliverYet() public {
@@ -1014,6 +1090,239 @@ abstract contract MarketSuite is MarketFixture {
         _assertAccounting();
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // The per-block cap follows the pool: 1/125 of its ETH depth at the block-start price
+    // ---------------------------------------------------------------------------------------------
+
+    function _trySwap(address who, IPoolManager.SwapParams memory params, uint256 value) internal returns (bool ok) {
+        vm.prank(who);
+        try router.swap{value: value}(key, params, "") {
+            ok = true;
+        } catch {}
+    }
+
+    function _spentInBlock() internal view returns (uint256 spent) {
+        (, spent,) = hook.capState();
+    }
+
+    function test_cap_isOne125thOfThePoolsEth() public {
+        assertEq(hook.capNow(), 0, "no pool, no cap");
+        _open(8 ether);
+        uint128 liq = manager.getLiquidity(poolId);
+        assertEq(hook.launchLiquidity(), liq, "the hook's record is the pool's whole liquidity");
+        // ETH depth of a full-range position at sqrt price s: L * 2^96 / s. At the opening that is the reserve.
+        uint256 depth = uint256(liq) * Q96 / _sqrtPrice();
+        assertApproxEqRel(depth, hook.launchEthUsed(), 1e9, "depth at the opening = ETH put into the pool");
+        assertEq(hook.capNow(), depth / 125);
+        assertApproxEqRel(hook.capNow(), 6 ether / CAP_DIVISOR, 1e9, "0.048 ETH for a 6 ETH pool");
+
+        // The reference's own ratio: 0.04 ETH on its 5 ETH pool.
+        Market memory m = _deploy(project);
+        m.collection.pushEth{value: uint256(20 ether) / 3 + 1}();
+        m.collection.setTotalMinted(GATE);
+        m.hook.openPool();
+        assertApproxEqRel(m.hook.capNow(), 0.04 ether, 1e9);
+    }
+
+    function test_cap_followsThePoolFromBlockToBlock() public {
+        _openSteady();
+        _giveTokens(alice, 2_000_000e18);
+        uint256 cap0 = hook.capNow();
+
+        // Block N: a buy doubles the pool's ETH. This block's cap stays what it was at the block start.
+        _buyExactIn(alice, 6.4 ether);
+        assertEq(hook.capNow(), cap0);
+        // Block N+1: the cap has grown with the pool.
+        _nextBlock();
+        uint256 cap1 = hook.capNow();
+        assertEq(cap1, _capFor(_sqrtPrice()));
+        assertApproxEqRel(cap1, (6 ether + 6.4 ether * 95 / 100) / CAP_DIVISOR, 0.01e18);
+
+        // A sell takes ETH out: the next block's cap shrinks with the pool.
+        _sellExactIn(alice, 1_500_000e18);
+        assertEq(hook.capNow(), cap1);
+        _nextBlock();
+        uint256 cap2 = hook.capNow();
+        assertLt(cap2, cap0);
+        assertEq(cap2, _capFor(_sqrtPrice()));
+        assertEq(cap2, uint256(manager.getLiquidity(poolId)) * Q96 / _sqrtPrice() / 125);
+        _assertAccounting();
+    }
+
+    function test_cap_firstTradeOfTheBlockCannotSetItsOwnCap() public {
+        _openSteady();
+        collection.pushEth{value: 4 ether}(); // queue 3 ETH
+        uint256 cap0 = hook.capNow();
+        uint160 start = _sqrtPrice();
+        // The first trade of the block is a buy fifty times the pool. The cap of this block was fixed from
+        // the price before it; the buyback does not run on top of the pump at all.
+        Res memory r = _buyExactIn(mallory, 300 ether);
+        assertEq(r.bbEvents, 0);
+        (,, uint160 recorded) = hook.capState();
+        assertEq(recorded, start, "block-start price is the price before the trade");
+        assertEq(hook.capNow(), cap0, "cap of this block is the pre-trade depth / 125");
+        assertEq(_buyback().bbEvents, 0);
+        assertEq(_spentInBlock(), 0);
+        _assertAccounting();
+    }
+
+    /// @notice Whatever one transaction (or one block) does to the price, the cap of that block is the one
+    ///         fixed before its first trade, and the block never spends more than it. Liquidity cannot be
+    ///         touched by anyone, so the price is the only input an attacker can move.
+    function testFuzz_cap_cannotBeInflatedInsideOneBlock(uint256 seed) public {
+        _openSteady();
+        collection.pushEth{value: 4 ether}(); // queue 3 ETH: far more than any cap
+        _giveTokens(mallory, 1e27);
+        uint256 cap0 = hook.capNow();
+        uint160 start = _sqrtPrice();
+        uint128 liq = hook.launchLiquidity();
+        assertEq(cap0, _capFor(start));
+
+        for (uint256 i = 0; i < 5; i++) {
+            seed = uint256(keccak256(abi.encode(seed, i)));
+            uint256 kind = seed % 5;
+            uint256 amt = (seed >> 16) % 1e18;
+            // Swaps that the pool cannot fill (more TOKEN out than it holds, more ETH out than it has) revert
+            // as a whole and are simply skipped.
+            if (kind == 0) _trySwap(mallory, _params(true, -int256(1 + amt * 400)), 1 + amt * 400); // <= 400 ETH
+            else if (kind == 1) _trySwap(mallory, _params(false, -int256(1 + amt * 3_000_000)), 0); // <= 3M TOKEN
+            else if (kind == 2) _trySwap(mallory, _params(true, int256(1 + amt * 500_000)), mallory.balance);
+            else if (kind == 3) _trySwap(mallory, _params(false, int256(1 + amt / 2)), 0);
+            else prober.donate{value: 1 + amt}(key, 1 + amt, 0);
+            if (seed >> 255 == 1) _buyback();
+
+            assertEq(hook.capNow(), cap0, "the cap of the block is fixed before its first trade");
+            assertEq(hook.launchLiquidity(), liq);
+            assertEq(manager.getLiquidity(poolId), liq, "nobody can change the liquidity");
+            assertLe(_spentInBlock(), cap0, "the block never spends more than its cap");
+            (uint256 touched,, uint160 recorded) = hook.capState();
+            if (touched == block.number) assertEq(recorded, start);
+        }
+        _buyback();
+        assertLe(_spentInBlock(), cap0);
+        _assertAccounting();
+    }
+
+    /// @notice Across blocks the cap can only be raised by leaving ETH in the pool, and then by 1/125 of it.
+    function testFuzz_cap_pumpRaisesItOnlyByTheEthLeftInThePool(uint256 x) public {
+        x = bound(x, 0.01 ether, 500 ether);
+        _openSteady();
+        collection.pushEth{value: 4 ether}();
+        uint256 cap0 = hook.capNow();
+        uint256 depth0 = uint256(hook.launchLiquidity()) * Q96 / _sqrtPrice();
+        Res memory buy = _buyExactIn(mallory, x);
+        _nextBlock();
+        uint256 cap1 = hook.capNow();
+        uint256 depth1 = uint256(hook.launchLiquidity()) * Q96 / _sqrtPrice();
+        assertEq(cap1, depth1 / 125);
+        // depth grew by what the attacker's swap paid into the pool (to rounding), plus whatever the buyback
+        // inside that swap spent
+        uint256 added = uint256(-buy.poolEth) + buy.bbSpent;
+        assertApproxEqAbs(depth1 - depth0, added, 1000);
+        assertLe(cap1 - cap0, added / 125 + 1);
+        // and the buyback of that block is still held by the 1 % price limit: at most 0.5 % of the pool's ETH
+        Res memory bb = _buyback();
+        assertLe(bb.bbSpent, depth1 / 200 + 1);
+        assertLt(bb.bbSpent, cap1);
+        _assertAccounting();
+    }
+
+    function testFuzz_cap_tinyPoolsWork(uint256 mintEth) public {
+        // Pools from a few hundred thousand wei up: the cap never is zero, nothing divides by zero, and the
+        // queue is spent.
+        mintEth = bound(mintEth, 1e6, 1 ether);
+        Market memory m = _deploy(project);
+        m.collection.pushEth{value: mintEth}();
+        m.collection.setTotalMinted(GATE);
+        m.hook.openPool();
+        _advance(50, 600);
+        uint256 cap = m.hook.capNow();
+        assertGt(cap, 0);
+        assertEq(cap, (mintEth - mintEth / 4) / 125 == 0 ? 1 : cap);
+        m.collection.pushEth{value: mintEth}(); // a queue as large as half the pool
+        uint256 q = m.hook.queue();
+        for (uint256 i = 0; i < 3; i++) {
+            m.hook.buyback();
+            (, uint256 spent,) = m.hook.capState();
+            assertGt(spent, 0, "every block makes progress");
+            assertLe(spent, m.hook.capNow());
+            _advance(1, 12);
+        }
+        assertLt(m.hook.queue(), q);
+        assertGe(address(m.hook).balance, m.hook.queue() + m.hook.projectDue());
+    }
+
+    function test_cap_poolDrainedOfEthDoesNotStallTheQueue() public {
+        // The extreme: a tiny pool after a dump that leaves it almost no ETH. The plain ratio would round the
+        // cap to 0 and the buyback could never run again; the cap is at least 1 wei, and each block the
+        // buyback moves the price its 1 %.
+        Market memory m = _deploy(project);
+        m.collection.pushEth{value: 1e6}(); // 750 000 wei reserve
+        m.collection.setTotalMinted(GATE);
+        m.hook.openPool();
+        _advance(50, 600);
+        m.collection.pushEth{value: 1 ether}(); // a queue far larger than the pool
+
+        uint256 liq = m.hook.launchLiquidity();
+        m.collection.mintToken(alice, 1e40);
+        vm.startPrank(alice);
+        m.token.approve(address(router), type(uint256).max);
+        // Sell until about 50 wei of ETH are left in the pool: TOKEN reserve = L^2 / 50.
+        router.swap(m.key, _params(false, -int256(liq * liq / 50)), "");
+        vm.stopPrank();
+        _advance(1, 12);
+
+        (uint160 price,,,) = manager.getSlot0(m.id);
+        uint256 depth = liq * Q96 / price;
+        assertLt(depth, 125, "less than 125 wei of ETH depth: depth / 125 rounds to zero");
+        assertEq(m.hook.capNow(), 1, "the cap is never zero while a pool exists");
+
+        uint256 q = m.hook.queue();
+        for (uint256 i = 0; i < 20; i++) {
+            (uint160 before,,,) = manager.getSlot0(m.id);
+            m.hook.buyback();
+            (uint160 afterwards,,,) = manager.getSlot0(m.id);
+            (, uint256 spent,) = m.hook.capState();
+            assertGe(spent, 1, "progress every block");
+            assertLe(spent, m.hook.capNow());
+            assertLt(afterwards, before, "the price recovers");
+            assertGe(afterwards, _limitFrom(before), "by at most 1 % per block");
+            _advance(1, 12);
+        }
+        assertLt(m.hook.queue(), q);
+        assertEq(m.token.balanceOf(address(m.hook)), 0);
+        (uint256 funded,, uint256 spentTotal,, uint256 paid) = m.hook.totals();
+        assertEq(funded, m.hook.queue() + m.hook.projectDue() + spentTotal + paid + m.hook.launchEthUsed());
+    }
+
+    function test_cap_extremePricesNeitherOverflowNorDivideByZero() public {
+        // Both ends of the price range on a normal pool, by swaps that exhaust it.
+        _openSteady();
+        collection.pushEth{value: 4 ether}();
+        _giveTokens(alice, 1e38);
+        // TOKEN nearly worthless: a sell of 10^19 whole TOKEN (the most one swap can carry) into 1.2 million.
+        _sellExactIn(alice, 1e37);
+        _nextBlock();
+        uint256 low = hook.capNow();
+        assertEq(low, _capFor(_sqrtPrice()));
+        assertGt(low, 0);
+        assertLt(low, 1e4, "a few thousand wei");
+        hook.buyback();
+        assertGt(_spentInBlock(), 0);
+        assertLe(_spentInBlock(), low);
+        _assertAccounting();
+        // TOKEN priceless: a 500 ETH buy into a pool that holds a few hundred thousand wei.
+        _nextBlock();
+        _buyExactIn(alice, 500 ether);
+        _nextBlock();
+        uint256 cap = hook.capNow();
+        assertEq(cap, _capFor(_sqrtPrice()));
+        assertApproxEqRel(cap, 475 ether / CAP_DIVISOR, 0.01e18, "the cap is 1/125 of whatever ETH the pool holds");
+        hook.buyback();
+        assertLe(_spentInBlock(), cap);
+        _assertAccounting();
+    }
+
     function test_buybackInSwap_onlySelf() public {
         _openSteady();
         vm.expectRevert(IHook.NotAllowed.selector);
@@ -1034,9 +1343,11 @@ abstract contract MarketSuite is MarketFixture {
 
         uint256 ethBefore = mallory.balance;
         uint160 start = _sqrtPrice();
+        uint256 cap = hook.capNow();
         Res memory buy = _buyExactIn(mallory, x); // front-run (the buyback may already run inside it)
         Res memory bb = _buyback(); // the "victim"
-        assertLe(buy.bbSpent + bb.bbSpent, CAP);
+        assertLe(buy.bbSpent + bb.bbSpent, cap);
+        assertEq(hook.capNow(), cap, "the front-run did not enlarge the cap");
         assertGe(_sqrtPrice(), _limitFrom(start) < _sqrtPrice() ? _limitFrom(start) : _sqrtPrice());
         _sellExactIn(mallory, uint256(buy.dTok)); // back-run
         assertEq(token.balanceOf(mallory), 0);
@@ -1054,8 +1365,12 @@ abstract contract MarketSuite is MarketFixture {
         Res memory buy = _buyExactIn(mallory, x); // block N: pump
         _nextBlock();
         uint160 pumped = _sqrtPrice();
+        uint256 cap = hook.capNow();
         Res memory bb = _buyback(); // block N+1: the buyback is anchored at the pumped price
-        assertLe(bb.bbSpent, CAP, "what the pump can make the protocol overpay is capped per block");
+        assertLe(bb.bbSpent, cap, "what the pump can make the protocol overpay is capped per block");
+        // The pump did enlarge the cap, by 1/125 of the ETH the attacker left in the pool, but from a standing
+        // start the 1 % price limit (0.499 % of the pool's ETH) is the tighter one anyway.
+        assertLt(bb.bbSpent, cap);
         assertGe(_sqrtPrice(), _limitFrom(pumped));
         _sellExactIn(mallory, uint256(buy.dTok));
         assertLt(mallory.balance, ethBefore);
@@ -1123,7 +1438,7 @@ abstract contract MarketSuite is MarketFixture {
 
     function test_project_revertingReceiver() public {
         RevertingProject bad = new RevertingProject();
-        Market memory m = _deploy(address(bad), CAP);
+        Market memory m = _deploy(address(bad));
         m.collection.pushEth{value: 1 ether}();
         vm.expectRevert(IHook.TransferFailed.selector);
         m.hook.withdrawProject();
@@ -1136,7 +1451,7 @@ abstract contract MarketSuite is MarketFixture {
 
     function test_project_reentrancyIsRefused() public {
         ReentrantProject evil = new ReentrantProject();
-        Market memory m = _deploy(address(evil), CAP);
+        Market memory m = _deploy(address(evil));
         m.collection.pushEth{value: 8 ether}();
         m.collection.setTotalMinted(GATE);
         m.hook.openPool();
@@ -1297,7 +1612,7 @@ abstract contract MarketSuite is MarketFixture {
     function test_collection_revertingViewsOnlyDelayOpening() public {
         collection.pushEth{value: 8 ether}();
         collection.setTotalMinted(GATE);
-        collection.setBroken(true, true);
+        collection.setBroken(true);
         vm.expectRevert(MockCollection.CollectionBroken.selector);
         hook.openPool();
         // ETH is still accepted and accounted, the project is still paid.
@@ -1308,7 +1623,7 @@ abstract contract MarketSuite is MarketFixture {
         hook.withdrawProject();
         _assertAccounting();
 
-        collection.setBroken(false, false);
+        collection.setBroken(false);
         hook.openPool();
         assertTrue(hook.tradingOpen());
     }
@@ -1317,10 +1632,11 @@ abstract contract MarketSuite is MarketFixture {
         _openSteady();
         _giveTokens(alice, 500_000e18);
         // After opening the hook never asks the collection anything again.
-        collection.setBroken(true, true);
+        collection.setBroken(true);
         collection.setTotalMinted(0);
         vm.expectCall(address(collection), abi.encodeWithSelector(MockCollection.totalMinted.selector), 0);
-        vm.expectCall(address(collection), abi.encodeWithSelector(MockCollection.mintedAt.selector), 0);
+        // (the unused `mintedAt` is gone from the hook's view of the collection altogether)
+        vm.expectCall(address(collection), abi.encodeWithSignature("mintedAt(uint256)"), 0);
         _checkBuyExactIn(1 ether);
         _nextBlock();
         _checkSellExactIn(10_000e18);
@@ -1337,8 +1653,7 @@ abstract contract MarketSuite is MarketFixture {
         collection.setTotalMinted(type(uint256).max);
         hook.openPool();
         assertTrue(hook.tradingOpen());
-        // The lie about the mint time has no effect: the fee clock is the opening time.
-        collection.setMintedAt(GATE, type(uint64).max);
+        // The fee clock is the opening time, whatever the collection says about its mints.
         assertEq(hook.tradingSince(), vm.getBlockTimestamp());
         assertEq(hook.currentFee(), 5000);
     }
@@ -1360,8 +1675,7 @@ abstract contract MarketSuite is MarketFixture {
         returns (bytes memory)
     {
         return abi.encodePacked(
-            type(TestnetHook).creationCode,
-            abi.encode(address(manager), token_, collection_, weth, project, CAP, sweeper)
+            type(TestnetHook).creationCode, abi.encode(address(manager), token_, collection_, weth, project, sweeper)
         );
     }
 
@@ -1371,7 +1685,7 @@ abstract contract MarketSuite is MarketFixture {
         address predictedToken = vm.computeCreateAddress(address(deployer), 1);
         (address h,) = _create2(_testnetInitCode(predictedToken, address(m.collection), sweeper));
         m.hook = TestnetHook(payable(h));
-        m.token = Token(_deployToken(deployer, "Test", "TEST", h, address(m.collection)));
+        m.token = Token(_deployToken(deployer, "PQuantum", "PQ", h, address(m.collection)));
         m.collection.wire(h, address(m.token));
         m.key = key;
         m.key.currency1 = Currency.wrap(address(m.token));
@@ -1387,7 +1701,7 @@ abstract contract MarketSuite is MarketFixture {
 
         // Even with the right flag bits nothing can be created directly either.
         vm.expectRevert();
-        new TestnetHook(address(manager), address(token), address(collection), weth, project, CAP, bob);
+        new TestnetHook(address(manager), address(token), address(collection), weth, project, bob);
     }
 
     function test_testnet_sweepRecoversEverything() public {
@@ -1429,6 +1743,18 @@ abstract contract MarketSuite is MarketFixture {
         assertApproxEqAbs(sweeper.balance - before, 9 ether, 1e6);
         assertGt(n.token.balanceOf(sweeper), 0);
 
+        // An emptied pool: no liquidity, no cap, and the buyback is a harmless no-op (nothing divides by zero).
+        assertEq(n.hook.launchLiquidity(), 0);
+        assertEq(n.hook.capNow(), 0);
+        n.collection.pushEth{value: 1 ether}();
+        uint256 queued = n.hook.queue();
+        assertGt(queued, 0);
+        _advance(1, 12);
+        n.hook.buyback();
+        vm.prank(alice);
+        router.swap{value: 0.01 ether}(n.key, _params(true, -0.01 ether), "");
+        assertGe(n.hook.queue(), queued, "nothing can be bought from an empty pool; the ETH stays queued");
+
         // The mainnet hook has no such thing (see also test_noAdminSurface).
         (bool ok,) = address(hook).call(abi.encodeWithSignature("sweep()"));
         assertFalse(ok);
@@ -1450,16 +1776,17 @@ abstract contract MarketSuite is MarketFixture {
         collection.pushEth{value: 2 ether}();
 
         // Block A: a sell as first trade; the buyback spends the whole ETH cap.
+        uint256 cap = hook.capNow();
         _meter(meter, "sell exactIn,  with buyback", 0, _params(false, -100_000e18));
         (, uint256 spentInBlock,) = hook.capState();
-        assertEq(spentInBlock, CAP);
+        assertEq(spentInBlock, cap);
         // Same block, cap used up: the remaining shapes without a buyback.
         _meter(meter, "sell exactIn,  no buyback  ", 0, _params(false, -100_000e18));
         _meter(meter, "sell exactOut, no buyback  ", 0, _params(false, 0.01 ether));
         _meter(meter, "buy  exactOut, no buyback  ", 1 ether, _params(true, 1000e18));
         _meter(meter, "buy  exactIn,  no buyback  ", 0.1 ether, _params(true, -0.1 ether));
         (,, uint256 spentTotal,,) = hook.totals();
-        assertEq(spentTotal, CAP);
+        assertEq(spentTotal, cap);
 
         // Block B: a small buy as first trade; the buyback runs up to the price limit.
         _nextBlock();
@@ -1471,6 +1798,16 @@ abstract contract MarketSuite is MarketFixture {
         emit log_named_uint(
             "gas | buyback()                  ", meter.measure(address(hook), 0, abi.encodeCall(IHook.buyback, ()))
         );
+    }
+
+    function test_gas_openPool() public {
+        collection.pushEth{value: 8 ether}();
+        collection.setTotalMinted(GATE);
+        GasMeter meter = new GasMeter();
+        uint256 used = meter.measure(address(hook), 0, abi.encodeCall(IHook.openPool, ()));
+        emit log_named_uint("gas | openPool()                 ", used);
+        // OPEN_GAS_FLOOR must cover it after the 63/64 rule of the self-call in receive().
+        assertLt(used + 30_000, hook.OPEN_GAS_FLOOR() * 63 / 64);
     }
 
     function _meter(GasMeter meter, string memory name, uint256 value, IPoolManager.SwapParams memory p) internal {

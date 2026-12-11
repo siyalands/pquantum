@@ -33,6 +33,13 @@ interface IHook is IHooks, IUnlockCallback {
     function launchReserve() external view returns (uint256);
     function launchEthUsed() external view returns (uint256);
     function projectDue() external view returns (uint256);
+
+    /// @notice Liquidity of the hook's permanent full-range position; 0 before the pool is open.
+    function launchLiquidity() external view returns (uint128);
+
+    /// @notice The most ETH the buyback may spend in the current block: 1/`CAP_DIVISOR` of the pool's ETH
+    ///         depth at the block-start price (at least 1 wei), 0 before the pool is open.
+    function capNow() external view returns (uint256);
     function capState() external view returns (uint256 capBlock, uint256 spentInBlock, uint160 blockStartSqrt);
     function poolKey()
         external
@@ -50,7 +57,8 @@ interface IHook is IHooks, IUnlockCallback {
     function PROJECT() external view returns (address);
     function LAUNCH_PRICE() external view returns (uint256);
     function TRADING_OPENS_AT() external view returns (uint256);
-    function CAP_PER_BLOCK() external view returns (uint256);
+    function OPEN_GAS_FLOOR() external view returns (uint256);
+    function CAP_DIVISOR() external view returns (uint256);
     function INIT_SQRT_PRICE_X96() external view returns (uint160);
 
     event Launched(uint128 liquidity, uint256 ethUsed, uint256 tokenUsed);

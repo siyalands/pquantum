@@ -35,7 +35,7 @@ abstract contract MarketFixture is Test {
     bytes internal constant CREATE2_DEPLOYER_CODE =
         hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
 
-    uint256 internal constant CAP = 0.04 ether;
+    uint256 internal constant CAP_DIVISOR = 125;
     uint256 internal constant GATE = 1016;
     uint256 internal constant Q96 = 1 << 96;
     uint160 internal constant REFERENCE_SQRT_PRICE = 0x1bf36ae31d6e461e24ca4ec9691;
@@ -97,7 +97,7 @@ abstract contract MarketFixture is Test {
         if (HookMiner.CREATE2_DEPLOYER.code.length == 0) vm.etch(HookMiner.CREATE2_DEPLOYER, CREATE2_DEPLOYER_CODE);
         vm.txGasPrice(0);
 
-        Market memory m = _deploy(project, CAP);
+        Market memory m = _deploy(project);
         hook = m.hook;
         token = m.token;
         collection = m.collection;
@@ -122,14 +122,9 @@ abstract contract MarketFixture is Test {
     // Deployment
     // ---------------------------------------------------------------------------------------------
 
-    function _hookInitCode(address token_, address collection_, address project_, uint256 cap)
-        internal
-        view
-        returns (bytes memory)
-    {
-        return abi.encodePacked(
-            type(Hook).creationCode, abi.encode(address(manager), token_, collection_, weth, project_, cap)
-        );
+    function _hookInitCode(address token_, address collection_, address project_) internal view returns (bytes memory) {
+        return
+            abi.encodePacked(type(Hook).creationCode, abi.encode(address(manager), token_, collection_, weth, project_));
     }
 
     function _create2(bytes memory initCode) internal returns (address deployed, bytes32 salt) {
@@ -151,15 +146,15 @@ abstract contract MarketFixture is Test {
         return deployer.deploy(abi.encodePacked(type(Token).creationCode, abi.encode(name, symbol, hook_, collection_)));
     }
 
-    function _deploy(address project_, uint256 cap) internal returns (Market memory m) {
+    function _deploy(address project_) internal returns (Market memory m) {
         m.collection = new MockCollection();
         // SPEC 2.2: the token address is predicted, the hook is deployed first with a mined salt.
         CreateDeployer deployer = new CreateDeployer();
         address predictedToken = vm.computeCreateAddress(address(deployer), 1);
-        (address hookAddr, bytes32 salt) = _create2(_hookInitCode(predictedToken, address(m.collection), project_, cap));
+        (address hookAddr, bytes32 salt) = _create2(_hookInitCode(predictedToken, address(m.collection), project_));
         m.hook = Hook(payable(hookAddr));
         m.salt = salt;
-        m.token = Token(_deployToken(deployer, "Token", "TOKEN", hookAddr, address(m.collection)));
+        m.token = Token(_deployToken(deployer, "PQuantum", "PQ", hookAddr, address(m.collection)));
         require(address(m.token) == predictedToken, "token address mismatch");
         m.collection.wire(hookAddr, address(m.token));
         m.key = PoolKey({
@@ -180,7 +175,6 @@ abstract contract MarketFixture is Test {
     function _open(uint256 mintEth) internal {
         collection.pushEth{value: mintEth}();
         collection.setTotalMinted(GATE);
-        collection.setMintedAt(GATE, uint64(vm.getBlockTimestamp()));
         hook.openPool();
     }
 
@@ -205,6 +199,14 @@ abstract contract MarketFixture is Test {
 
     function _limitFrom(uint160 start) internal pure returns (uint160) {
         return uint160(FullMath.mulDiv(start, 78834968213693974763009544974, Q96));
+    }
+
+    /// @dev The SPEC formula for the per-block cap, from the pool's own liquidity: ETH depth / 125, at least 1 wei.
+    function _capFor(uint160 sqrtPriceX96) internal view returns (uint256 cap) {
+        uint256 liq = manager.getLiquidity(poolId);
+        if (liq == 0 || sqrtPriceX96 == 0) return 0;
+        cap = FullMath.mulDiv(liq, Q96, sqrtPriceX96) / CAP_DIVISOR;
+        if (cap == 0) cap = 1;
     }
 
     function _positionLiquidity(address owner) internal view returns (uint128) {
@@ -330,7 +332,11 @@ abstract contract MarketFixture is Test {
             hook.queue() + hook.launchReserve() + hook.projectDue() + spent + paid + hook.launchEthUsed(),
             "every funded wei is in exactly one bucket"
         );
-        (, uint256 spentInBlock,) = hook.capState();
-        assertLe(spentInBlock, hook.CAP_PER_BLOCK(), "per-block cap");
+        (uint256 capBlock, uint256 spentInBlock, uint160 blockStart) = hook.capState();
+        if (capBlock == block.number) {
+            assertLe(spentInBlock, hook.capNow(), "per-block cap");
+            assertEq(hook.capNow(), _capFor(blockStart), "cap = ETH depth at the block-start price / 125");
+        }
+        assertEq(hook.launchLiquidity(), manager.getLiquidity(poolId), "the hook's record is the pool's liquidity");
     }
 }

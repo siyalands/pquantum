@@ -31,15 +31,9 @@ contract TestnetHook is Hook {
     error MainnetForbidden();
     error NotSweeper();
 
-    constructor(
-        address poolManager,
-        address token,
-        address collection,
-        address weth,
-        address project,
-        uint256 capPerBlock,
-        address sweeper
-    ) Hook(poolManager, token, collection, weth, project, capPerBlock) {
+    constructor(address poolManager, address token, address collection, address weth, address project, address sweeper)
+        Hook(poolManager, token, collection, weth, project)
+    {
         if (block.chainid == 1) revert MainnetForbidden();
         if (sweeper == address(0)) revert BadDeployment();
         SWEEPER = sweeper;
@@ -98,6 +92,8 @@ contract TestnetHook is Hook {
             }),
             ""
         );
+        // No liquidity, no buyback cap: `capNow()` is 0 from here on and the buyback does nothing.
+        _liquidity = 0;
         if (delta.amount0() > 0) manager.take(Currency.wrap(address(0)), address(this), uint128(delta.amount0()));
         if (delta.amount1() > 0) manager.take(Currency.wrap(TOKEN), address(this), uint128(delta.amount1()));
     }

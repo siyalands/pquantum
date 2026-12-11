@@ -1,0 +1,416 @@
+PQuantum - INTEGRATION REPORT
+============================
+Date: 2026-12-11. Base commit: 047454d (SPEC v1.1). Nothing is committed; everything below is in the
+working tree. Nothing was deployed or sent to any public network (testnets included); the repository's
+.env file was never read. All runs were on a local anvil, on forge's local EVM, or on local forks that
+only READ public chain state (ethereum-rpc.publicnode.com, ethereum-sepolia-rpc.publicnode.com).
+
+Contents
+  1. Result in one page
+  2. Changes in contracts/core and contracts/market
+  3. contracts/integration: what it is and how the artifacts are combined
+  4. Deployment procedure as implemented, with the exact commands
+  5. Tests: inventory and results per layer
+  6. Measured gas
+  7. Disagreements found once the real contracts were wired, and their resolution
+  8. What in SPEC v1.1 proved wrong or incomplete
+  9. Names, EIP-712, and the miner's vectors
+ 10. Remaining risks and things not done
+
+
+1. RESULT IN ONE PAGE
+---------------------
+- The owner's decisions are implemented and written into docs/SPEC.md as final: pool-relative buyback cap
+  (1/125 of the pool's ETH depth, no setter, 1 % price limit kept), pre-gate burns accepted, try/catch
+  buyback accepted, names PQuantum / PQ (ERC-20) and PQuantum / PQUANTUM (ERC-721).
+- All code changes SPEC_CHANGES marks as required are applied (K-1, K-2, K-3, M-1 .. M-5).
+- contracts/integration deploys the REAL Collection, Token and Hook (and their testnet variants) from the
+  artifacts of the two projects with the procedure of SPEC 27, checks SPEC 27.5 as assertions, and tests
+  the whole life of the system end to end.
+- All 1,016 mints to the gate are REAL: each carries a lock solved by the project's own miner (wasm engine,
+  used read-only from miner/src) for the exact chain id, collection address and miner address, at the level
+  the collection demands at that moment (40 to 50 bits with START_BITS = LAUNCH_BITS = 40, which are
+  constructor parameters; no contract was changed or weakened). No shortcut was needed: 1,016 real mints
+  run in about 0.4 s in forge.
+- The measured numbers match the SPEC to the wei: 6.828072 ETH paid by minters, 2.048808 ETH to the hook,
+  reserve 1.536606 ETH, project share 0.512202 ETH, T = 307,321.2 TOKEN, pool opened at sqrtPriceX96
+  0x1bf36ae31d6e461e24ca4ec9691, 4.779264 ETH of rent held by the collection.
+- Test totals, all green:
+      contracts/core          155
+      contracts/market         84 local (78 + 6 invariants)   80 mainnet fork
+      contracts/integration    48 local (42 scenarios + 6 invariants)
+                               22 mainnet fork (real v4 PoolManager, real WETH9)
+                               22 Sepolia fork (PoolManager 0xE03A1074c86CFeDd5C142C4F04F1a1536e203543)
+- forge build is clean and forge fmt --check passes in all three projects.
+
+
+2. CHANGES IN contracts/core AND contracts/market
+-------------------------------------------------
+The previous agent's uncommitted edits were reviewed with git diff. All were correct and are kept:
+IToken.sol (GENESIS_SUPPLY removed), the name edits in core/test, MarketFixture's names, and
+PlaceholderRenderer.sol. Completed or changed on top of them as listed. art/stipple/ was not touched.
+
+core (solc 0.8.35, osaka) - no change to Collection.sol or TestnetCollection.sol
+  K-1  src/interfaces/IToken.sol: the stale GENESIS_SUPPLY() is gone (the real Token never had it).
+  K-2  src/testnet/PlaceholderRenderer.sol: testnet-only renderer for SPEC 16. Valid data-URI JSON with an
+       SVG showing token id, level and seed (or "sealed"); says "placeholder" in every output and through
+       IS_PLACEHOLDER(); constructor reverts MainnetForbidden on chain id 1; never reverts otherwise.
+       test/PlaceholderRenderer.t.sol: 6 tests.
+  K-3  test/HookPush.t.sol: 3 tests of the push to the hook (totalMinted already counts the token during the
+       push; all gas is forwarded; a gas-burning hook only defers, flushToHook recovers).
+  Names in test/Deploy.t.sol and test/utils/Base.sol: "PQuantum" / "PQUANTUM".
+  146 -> 155 tests.
+
+market (solc 0.8.26, cancun)
+  M-1  Hook.receive(): the lazy openPool() attempt is made only when at least OPEN_GAS_FLOOR = 500,000 gas
+       is left. Below the floor nothing is attempted, so a mint can never fail or half-open the pool.
+  M-2  ICollectionGate: unused mintedAt() removed; the interface is totalMinted() alone.
+  M-3  script/MineSalt.s.sol: entry points for Hook (run, 5 addresses), TestnetHook (runTestnet, 6
+       addresses) and a raw init-code hash (runHash).
+  M-4  OWNER DECISION OD-b (C): immutable CAP_PER_BLOCK and its constructor argument are removed.
+         CAP_DIVISOR = 125 (constant)
+         _liquidity   the hook's position, stored once in openPool(), never changed afterwards
+         capAt(sqrt)  = (liquidity * 2^96 / sqrt) / 125      0 if liquidity or sqrt is 0
+                        at least 1 wei when a pool exists; clipped to uint96
+         capNow()     view: capAt(block-start price) if the hook was touched in this block, else
+                      capAt(current price); 0 before the opening
+         launchLiquidity() view
+       The cap is evaluated at the BLOCK-START price (the reference the 1 % limit already uses), so nothing
+       inside one transaction or block can move it. TestnetHook.sweep() sets the liquidity record to 0.
+       Constructors: Hook(poolManager, token, collection, weth, project);
+                     TestnetHook(poolManager, token, collection, weth, project, sweeper).
+  M-5  LAUNCH_PRICE comment marked final. A wrong storage-layout comment in Hook.sol was corrected.
+  Names: "PQuantum" / "PQ" in fixtures; tests assert name, symbol and the EIP-712 domain.
+  New tests (11): lazy attempt skipped below the gas floor; explicit openPool() ignores the floor; the
+  push is never blocked; cap is 1/125 of the pool's ETH; cap follows the pool from block to block; the
+  first trade of a block cannot set its own cap; fuzz: cap cannot be inflated inside one block; fuzz: a
+  pump raises it only by the ETH left in the pool; fuzz: tiny pools work; a pool drained of ETH does not
+  stall the queue; extreme prices neither overflow nor divide by zero; gas of openPool(). Invariants now
+  check spent <= capNow, capNow == formula, launchLiquidity == pool liquidity.
+  73 -> 84 local, 69 -> 80 fork. README.md updated (cap, MineSalt commands, gas table).
+
+
+3. contracts/integration
+------------------------
+  foundry.toml             solc 0.8.35, osaka, via-IR; forge-std is the copy in ../core/lib; read access to
+                           ../core/out, ../core/data, ../market/out, ./fixtures; write to ./deployments
+  src/Deployer.sol         the SPEC 27 procedure: config check, nonce plan, CREATE predictions, salt
+                           mining, the five transactions with the check after each, checklist 27.5
+  src/Interfaces.sol       minimal interfaces (SPEC 17 + the few PoolManager entry points)
+  src/Sweep.sol            SPEC 28.2 steps 2-6
+  src/DryRunRenderer.sol   stand-in used ONLY by a mainnet dry run without RENDERER
+  src/local/LocalWETH.sol  WETH for chain id 31337 only
+  script/Deploy.s.sol      deploy script (anvil, Sepolia, mainnet; dry-run mode; writes the manifest)
+  script/Sweep.s.sol       testnet sweep script
+  test/                    Local.t.sol, Fork.t.sol, Invariant.t.sol, utils/{Fixture,Scenarios,Helpers}.sol
+  fixtures/locks-1.json, locks-11155111.json   1,100 real solved locks per chain id
+  tools/solve-fixtures.mjs regenerates the fixtures with the project's miner (node; a few minutes)
+  tools/fork-test.sh       runs a fork layer through a local anvil fork and stops anvil afterwards
+  tools/export_abi.py      copies the ABIs out of the two projects' artifacts
+  abi/*.json               Collection, TestnetCollection, PlaceholderRenderer, IRenderer, Token, Hook,
+                           TestnetHook
+  deployments/31337.json   manifest written by a real broadcast to a local anvil
+
+How the artifacts are combined. Nothing is recompiled. core and market need different compilers and EVM
+versions and cannot share a build. Deployer reads each contract's creation code from the artifact its own
+project wrote (vm.getCode("../core/out/Collection.sol/Collection.json") and so on; Primes from
+../core/data/primes.bin), appends the ABI-encoded constructor arguments and deploys with CREATE, or through
+the CREATE2 deployer 0x4e59b44847b379578588920cA78FbF26c0B4956C for the hook. The bytes that go on chain
+are the bytes each project's own tests ran on. The checklist proves it afterwards: the runtime code at each
+address is compared byte for byte with the artifact's deployedBytecode, skipping only the immutable slots
+listed in the artifact's immutableReferences (each immutable is then checked through its getter).
+REQUIREMENT: run `forge build` in contracts/core and contracts/market before anything in integration.
+
+Selection of contracts: chain id 1 -> Collection + Hook (ownerless, no sweep). Any other chain ->
+TestnetCollection + TestnetHook + PlaceholderRenderer. The testnet code refuses chain id 1 on its own
+(constructors revert MainnetForbidden); the script refuses as well.
+
+The lock fixtures. tools/solve-fixtures.mjs imports the miner library read-only and solves lock j for
+miner j mod 8 with serial floor(j / 8); the 8 miner addresses are hashes of fixed strings (nobody holds
+their keys; in tests they act through vm.prank). The test deployer is a fixed keyless address with nonce 0,
+so the collection lands at 0x98300837F72392b4A16B5a7DB1996eec05021545 on every layer and the locks are
+valid there. Levels: ids 1-24 at 40 bits, 25-56 at 42, 57-120 at 44, 121-248 at 46, 249-504 at 48,
+505-1016 at 50, 1017+ at 52. Tests advance 5000 s between mints so that the idle relief is complete and
+the demanded level equals the epoch floor; every mint asserts requiredBits() == the lock's level.
+
+
+4. DEPLOYMENT PROCEDURE AS IMPLEMENTED
+--------------------------------------
+Environment variables of script/Deploy.s.sol (nothing is read from a file; the key is never printed):
+  DEPLOYER_PRIVATE_KEY  deployer key; required unless DRY_RUN=true
+  DEPLOYER              deployer address; required when DRY_RUN=true (no key needed)
+  DRY_RUN               true = simulate everything incl. the checklist, send nothing,
+                        write deployments/<chain id>.dry-run.json (git-ignored)
+  PROJECT               receiver of the project share (default: deployer; REQUIRED on chain id 1)
+  SWEEPER               testnet variants only (default: deployer)
+  MINT_START            unix time (default: now + MINT_START_DELAY, default delay 3600 s)
+  START_BITS            default 54        LAUNCH_BITS   default 86
+  RENDERER              address of a deployed renderer; REQUIRED on chain id 1 unless DRY_RUN=true
+  PRIMES                reuse an already deployed Primes contract (optional)
+  POOL_MANAGER, WETH    chain id 31337 only, optional; otherwise stand-ins are deployed first
+  CONFIRM_MAINNET       must be exactly "PQuantum mainnet" to send anything on chain id 1
+script/Sweep.s.sol: MANIFEST (path of deployments/<chain>.json) or HOOK + COLLECTION;
+  SWEEPER_PRIVATE_KEY; DRY_RUN.
+
+IMPORTANT: forge loads a .env only from the directory it runs in. Run every command from
+contracts/integration and export the variables in the shell; the script's variable names are the ones
+above and may differ from the names used in the repository's .env (which I did not read).
+
+What the script does, in order: reads the config; (31337 only) deploys a PoolManager from the market
+artifact and a local WETH; checks the config; computes the nonce plan and the CREATE predictions; builds
+the hook init code and mines its salt in Solidity (same search as MineSalt.s.sol, so they cannot disagree);
+sends 1 Primes, 2 Renderer, 4 Hook (CREATE2 call), 5 Token, 6 Collection, checking after each step what
+SPEC 27.3 lists; then runs checklist 27.5 (points 1-6, 8, 9) on the result. forge simulates the whole
+script before broadcasting, so a deployment that would fail any check is never sent. Finally it writes the
+manifest. If PRIMES / RENDERER are given, the nonce plan shifts accordingly.
+
+Build first (always):
+  cd contracts/core   && forge build
+  cd ../market        && forge build
+  cd ../integration   && forge build
+
+Local anvil (executed; produced deployments/31337.json):
+  anvil --hardfork osaka                                   # in another terminal
+  DEPLOYER_PRIVATE_KEY=<anvil test key> START_BITS=40 LAUNCH_BITS=40 MINT_START_DELAY=120 \
+    forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
+  python3 tools/export_abi.py
+
+Sepolia (dry run executed against a fork; the broadcast was NOT run):
+  # 1. rehearsal, sends nothing, needs no key
+  DRY_RUN=true DEPLOYER=<deployer address> START_BITS=<..> LAUNCH_BITS=<..> \
+    forge script script/Deploy.s.sol --rpc-url $SEPOLIA_RPC_URL
+  # 2. the deployment: five transactions, one after the other
+  DEPLOYER_PRIVATE_KEY=<key> PROJECT=<address> SWEEPER=<address> \
+  START_BITS=<..> LAUNCH_BITS=<..> MINT_START=<unix time> \
+    forge script script/Deploy.s.sol --rpc-url $SEPOLIA_RPC_URL --broadcast --slow
+  # 3. ABIs for the site; the manifest is deployments/11155111.json
+  python3 tools/export_abi.py
+  # later, before any redeployment (SPEC 28.2): dry run, then for real
+  DRY_RUN=true MANIFEST=deployments/11155111.json forge script script/Sweep.s.sol --rpc-url $SEPOLIA_RPC_URL
+  SWEEPER_PRIVATE_KEY=<key> MANIFEST=deployments/11155111.json \
+    forge script script/Sweep.s.sol --rpc-url $SEPOLIA_RPC_URL --broadcast
+
+Sepolia ETH the deployer needs: the five transactions use 11.41 million gas (Primes 1.52 M, placeholder
+renderer 0.63 M, hook 4.47 M, token 1.30 M, collection 3.49 M; measured from the anvil receipts; the
+largest is far below the 16.7 M per-transaction limit). That is 0.0114 ETH per gwei of gas price; forge
+wants about 30 % headroom while estimating. Sepolia's gas price read on 2026-12-11 was far below 1 gwei.
+0.05 ETH covers the deployment up to about 3 gwei, 0.1 ETH is comfortable; a sweep costs about 0.2 M gas.
+Separately, a full test run to the gate moves 6.83 ETH through the collection (recovered by the sweep and
+by rent claims) and burns roughly 0.27 M gas per mint in fees.
+
+Mainnet dry run (executed against a fork, nothing sent):
+  DRY_RUN=true DEPLOYER=<deployer address> PROJECT=<multisig> [RENDERER=<final renderer>] \
+    forge script script/Deploy.s.sol --rpc-url $MAINNET_RPC_URL
+Without RENDERER the dry run uses src/DryRunRenderer.sol and says so. A real mainnet run additionally needs
+RENDERER, DEPLOYER_PRIVATE_KEY, CONFIRM_MAINNET="PQuantum mainnet" and --broadcast --slow; verified that
+without RENDERER the script stops with "chain id 1: RENDERER (the final renderer) is required".
+
+Manifest (deployments/<chain id>.json): chainId, dryRun, testnetVariants, fromBlock, deployTimestamp,
+firstNonce; addresses (primes, renderer, hook, token, collection, poolManager, weth, project, sweeper,
+deployer, create2Deployer); pool (poolId, key, ticks, initSqrtPriceX96); constants (names, symbols,
+decimals, startBits, launchBits, mintStart, tradingOpensAt, launchPriceWei, priceEpoch0Wei, feeBps,
+decayStartBps, decayWindowSeconds, priceLimitBps, capDivisor, openGasFloor, projectBps, royaltyBps,
+hookFlags); hashes (hook salt, init-code and creation-code hashes, Primes code hash, EIP-712 domain
+separator). NOTE: fromBlock is the chain head when the script ran (a lower bound for log scanning), not the
+block of the last transaction; on a fresh anvil it is 0.
+
+
+5. TESTS
+--------
+Commands (from contracts/integration):
+  forge test --no-match-contract Fork          # local layers + invariants
+  tools/fork-test.sh mainnet                   # mainnet fork
+  tools/fork-test.sh sepolia                   # Sepolia fork
+  tools/fork-test.sh mainnet --isolate --match-test test_gas_fullFlows -vv     # gas table
+The fork layers also run with MAINNET_RPC_URL / SEPOLIA_RPC_URL pointing straight at a public endpoint,
+but that is slow and fragile: forge asks the endpoint about every account and slot the test creates.
+fork-test.sh puts a local anvil fork in between (9 s instead of minutes) and always stops it again.
+
+Layers
+  LocalMainnetContractsTest   chain id 1 on forge's EVM, OWNERLESS contracts, PoolManager built from
+                              v4-core v4.0.0 (market's artifact), local WETH                   21 tests
+  LocalTestnetVariantsTest    chain id 11155111, TESTNET variants + PlaceholderRenderer        21 tests
+  MainnetForkTest             ownerless contracts, real PoolManager and WETH9                  22 tests
+  SepoliaForkTest             testnet variants, Sepolia PoolManager (verified on Uniswap's
+                              deployments page) and Sepolia WETH                               22 tests
+  Local...Invariants (x2)     3 invariants each, 16 runs x 100 calls                            6 tests
+Every setUp deploys with Deployer exactly as the script does and runs checklist 27.5.
+
+Scenarios (each on all four layers; the sweep tests act on the testnet layers, the no-sweep test on both)
+  deployment_isWiredAsSpecified          predicted addresses, five nonces, names, nothing minted
+  token_permitDomainUsesTheFinalName     EIP-712 domain = PQuantum / 1; a signed permit spends in the pool
+  locks_areRealAndBoundTo...             wrong miner, wrong k, the other chain's lock, reused serial,
+                                         second mint in a block and a 40-bit lock in epoch 2 are refused
+  journey_1016RealMints_...              every mint: price, hook share, rent share, owner, level; ETH
+                                         conservation after EVERY mint; swaps / openPool / buyback revert
+                                         at 0, 1, 8, 24, 504 and 1015 mints; the SPEC numbers to the wei
+  gate_lazyOpeningDuringThe1016thMint    Launched + TradingOpened + HookFunded + Mined in one transaction
+  gate_estimatedGasMint...               bisection emulating eth_estimateGas: the mint succeeds, pays the
+                                         hook, leaves the pool closed; openPool() by a stranger opens the
+                                         identical pool; no gas limit produces a failed or deferred mint
+  gate_lateOpeningTakesTheWholeReserve   mints after the gate keep feeding the reserve until the opening
+  fee_decaysFrom50To5PercentIn60Seconds  5000, 4925, 3875, 2750, 1625, 500, 500 bps at 0,1,15,30,45,60,600
+                                         s; exact fee amounts for all four kinds of swap
+  burns_beforeTheGate_...                exact rewards; TOKEN exists but cannot be sold; the dead cut goes
+                                         to the hook; T = reserve / 0.000005 regardless; sells after opening
+  burns_afterTheGate_mintAndSell         rewards, rent paid on burn, sale
+  buyback_runsInsideLaterSwaps...        one buyback per first swap of a block, <= cap (depth / 125),
+                                         price never beyond 1 % from the block start, queue drains in 20
+                                         blocks, supply shrinks, buyback() standalone
+  cap_cannotBeInflatedInsideOneTransaction   liquidity cannot be added; a donation changes nothing; a
+                                         30-fold pump of the pool's ETH leaves the block's cap unchanged
+  royalties_ethAndWeth...                ERC-2981 through a marketplace in ETH and WETH, before and after
+                                         the gate; unwrapRoyalties; withdrawProject
+  rent_claimsTransfersAndBurnsInterleaved    300 mints with claims, transfers and burns in between
+  reveal_andTokenURIThroughTheRenderer   auto-reveal, reveal(), tokenURI through the real renderer path
+  sweep_testnetVariantsGiveEverythingBack    hook, collection: 0 ETH, 0 WETH, 0 TOKEN, no liquidity; a
+                                         late mint is recovered by a second sweep; a swept hook has cap 0
+                                         and buyback() does not revert
+  sweep_worksBeforeThePoolOpens, sweep_scriptLogicRefusesChainId1AndForeignPairs
+  mainnetContracts_exposeNoSweep         no sweep()/SWEEPER() selector in the code; calls fail for
+                                         deployer, project and strangers; liquidity cannot be removed
+  testnetCode_refusesChainId1            TestnetHook, TestnetCollection (with every other constructor check
+                                         satisfied) and PlaceholderRenderer cannot be created on chain id 1
+  gas_fullFlows                          section 6
+  fork_externalsAreTheCanonicalOnes      fork layers only
+
+Books checked after every step (Fixture._checkBooks): system-wide ETH conservation to the wei
+(collection + hook + project + PoolManager delta + swept + rent paid == mint payments + gifts/royalties +
+traders' net payments + donations); hook balance == reserve + queue + projectDue; hook totals identity;
+collection: mint ETH == pushed + rent paid + held; PoolManager delta == launch ETH + buyback spend + net
+trader ETH; TOKEN supply == burn mints + launch mint - burned; per-block spend <= cap == depth / 125.
+Solvency (collection balance >= every token's claimable rent + hookDue) is checked at chosen points; the
+unowed remainder was 428 wei after 1,036 mints with more than 50 burns.
+
+Invariants over the real contracts: random real mints (crossing the gate with or without gas for the lazy
+opening), openPool(), claims, transfers, burns, buys, sells, buybacks, gifts, ETH/WETH royalties, unwraps,
+project withdrawals, TOKEN burns, time. 1,600 calls per invariant, 0 reverts:
+  booksBalance, collectionHoldsWhatItOwes (ETH held >= owed everywhere),
+  gateAndLiquidity (no pool and only burn-minted TOKEN before the opening; liquidity never changes after).
+
+
+6. MEASURED GAS
+---------------
+Real contracts wired together, each call its own transaction (--isolate), figures include the 21,000.
+                                                     mainnet fork      Sepolia fork
+                                                     (ownerless)       (testnet variants)
+  mint #1 (epoch 0, 40-bit lock)                        294,650           294,542
+  mint #601 (epoch 6, 50-bit lock)                      274,097           274,396
+  mint #1016 including the pool opening                 631,329           623,852
+  lowest gas limit: mint #1016 succeeds, pool closed    244,893           237,076
+  lowest gas limit: mint #1016 opens the pool           748,000           740,183
+  openPool() direct                                     393,288           (same order)
+  buy exact ETH in, with buyback (test router)          208,210           208,352
+  buy exact ETH in, second in the block                 139,931           140,046
+  sell exact TOKEN in                                   139,801           139,916
+  buyback()                                             139,849           139,991
+  claim (rent)                                           68,020            68,042
+  burn (rent paid + TOKEN minted)                       101,012           101,034
+  withdrawProject()                                      85,015            85,057
+  TestnetHook.sweep() (pool open)                           -             143,592
+  TestnetCollection.sweep()                                 -              30,926
+  Deployment: 11.41 M gas in five transactions (section 4).
+The local layers give the same figures as the forks. contracts/market alone (collection double, without
+the 21,000): sell with buyback 250,299; buy with buyback 192,395; sell no buyback 114,025; sell exact out
+114,870; buy exact out 121,352; buy no buyback 114,893; buyback() 119,585; openPool() 391,146.
+Levels on mainnet will be 75-90 bits; SPEC 20.1 (0.33-0.37 M gas per mint) remains the reference there.
+
+
+7. DISAGREEMENTS FOUND ONCE WIRED, AND RESOLUTION
+-------------------------------------------------
+No disagreement between the real contracts themselves: constructors cross-check each other and pass,
+every call across a boundary (SPEC 17.5) works, and all amounts agree to the wei. What did come up:
+
+ 1. Gas limit at the gate. A wallet that sends eth_estimateGas (245k) for the 1016th mint gets a
+    successful mint and a pool that stays CLOSED; the lazy opening needs a limit of at least 748k. This is
+    by design (floor of 500k) and SPEC 20.1 already tells the miner to add 600,000 near the gate - which is
+    enough (845k). Resolution: measured, tested, SPEC table updated. The site and the miner MUST set the
+    gas limit explicitly near the gate or call openPool().
+ 2. openPool() costs 391-393k gas, not "about 375k" (SPEC 3.3 / 20). The floor still holds: 63/64 of
+    500,000 is 492k and the opening needs about 358k as an inner call. SPEC corrected.
+ 3. The 1 % price limit binds before the cap. From a standing start the buyback can spend 0.5 % of the
+    pool's ETH per block; the cap (0.8 %) matters only after a sell in the same block. A single buy larger
+    than 0.5 % of the pool's ETH uses up the limit itself, so no buyback rides in that swap. SPEC 15.6
+    already says this; a test of mine assumed otherwise and was fixed. No code change.
+ 4. donate() to the pool works for anyone (the hook has no donate flags). It changes neither liquidity,
+    price nor cap; the ETH accrues to the hook's position (locked on mainnet, swept on testnets). SPEC 15.2
+    already lists it as accepted; the cap test asserts it.
+ 5. Cap formula: implemented at the block-start price with a 1-wei minimum and a 96-bit clip - the most
+    conservative reading of OD-b (C). SPEC 15.6 now states exactly this.
+ 6. A deferred hook share cannot be produced with the real hook (its receive() does not revert; a scan of
+    gas limits around the minimum finds no limit where the mint succeeds and the push fails). SPEC 27.1
+    asked the integration tests for "flushToHook after a forced deferral"; that path is tested in core
+    with a failing hook double (K-3) and hookDue == 0 is asserted throughout the integration tests.
+ 7. SPEC_CHANGES says the floor removes the ~7k refused attempt from ordinary mints. True only for mints
+    that arrive at the hook with less than 500k gas; with a generous gas limit the attempt is still made
+    and refused (about 7k). SPEC 20.1 worded accordingly.
+ 8. A plain anvil has no EIP-2935 history contract, so checklist point 4 is applied on public networks
+    only (chain id 31337 is exempt; reveals older than 256 blocks use the fallback seed there). Both
+    public chains have it (83 bytes of code, read on 2026-12-11) and the CREATE2 deployer (69 bytes).
+ 9. Placeholder renderer: SPEC 28.1 / K-2 did not name it; it is PlaceholderRenderer. It draws the level,
+    a deliberate departure from "art depends on the seed alone" (requested: id, level, seed).
+10. Tooling only, no contract impact: a pranked call does not consume a nonce in forge (handled in
+    Deployer); forge scripts must not use address(this) (the checklist uses a probe address); on a fork
+    the default forge addresses can hold real dust (zeroed in the fixture); vm.lastCallGas was not usable
+    here (gas is measured with gasleft()).
+11. Sepolia: the PoolManager has the same code size as mainnet's (24,009 bytes) but not the same code hash
+    (different constructor immutables), so the "byte-identical to v4.0.0" statement of SPEC 15 is proven
+    for mainnet only; on Sepolia the evidence is that all 22 scenarios pass against it.
+
+
+8. WHAT IN SPEC v1.1 PROVED WRONG OR INCOMPLETE (all corrected in docs/SPEC.md)
+------------------------------------------------------------------------------
+  - "about 375k" for the opening (3.3, 20.1, 20.3): 391-393k measured.
+  - CAP_PER_BLOCK everywhere (3.3, 15.6, 17.3, 22, 24, 26, 27): replaced by the final rule.
+  - Hook constructor and MineSalt command with capPerBlock (17.3, 27.3, 27.4).
+  - 27.1 item 2 "flushToHook after a forced deferral" in the integration test: not reachable (item 6 above).
+  - 27.6 Sepolia addresses "from memory": both were correct; now marked verified with the date.
+  - 25 "deployment procedure never executed": now executed locally and simulated on both forks.
+  - 26: OD-a/b/c and the names are final; header and new section 3.4 state the names.
+  - 28.1: the placeholder renderer is described; 20.x gas tables re-measured.
+Not changed on purpose: the body of the SPEC still uses the words COLLECTION and TOKEN as shorthand (the
+header and 3.4 define them); docs/SPEC_CHANGES.txt is left as the historical record of v1.1.
+
+
+9. NAMES, EIP-712 AND THE MINER'S VECTORS
+-----------------------------------------
+Where the names live: only in constructor arguments - Token("PQuantum", "PQ", ...) and
+Collection("PQuantum", "PQUANTUM", ...), set in integration/src/Deployer.sol and in both test fixtures.
+Neither contract hard-codes a name. Placeholders were replaced in both projects' tests, the integration
+project, the manifest and the SPEC.
+The only hashed value a name feeds: the token's EIP-712 domain separator (permit):
+  keccak256(abi.encode(EIP712Domain typehash, keccak256("PQuantum"), keccak256("1"), chainId, token)).
+It also contains the chain id and the token address, so it is different on every deployment anyway; there
+are no stored vectors for it. It is asserted in market's suite and in the integration tests (with a real
+signed permit) and written into the manifest.
+MINER: NOT AFFECTED. The lock domain tags are the fixed strings lock.v1.p, .b, .g, .mr, .root, .commit,
+.seed, .seed.fallback (checked read-only in miner/src); no lock, commit, seed, vector or constant depends
+on a name. Nothing in miner/ needs to change for the naming. The miner is affected by nothing else in
+this pass either, except the practical rule of item 7.1 (gas limit near the gate).
+The 4 x 1,016 real locks accepted by the real Collection on two chain ids are, in addition, an end-to-end
+agreement test between the miner's derivation and the contract's (checklist point 7).
+
+
+10. REMAINING RISKS AND THINGS NOT DONE
+--------------------------------------
+  - Nothing has been broadcast to a public network. The Sepolia path is rehearsed on a fork (dry run) and
+    the broadcast path only on a local anvil; fee estimation and --slow on Sepolia are untested.
+  - If a deployment transaction fails midway, stop, then re-run the script: it plans again from the current
+    nonce (pass PRIMES / RENDERER to reuse what exists). An abandoned hook is inert (SPEC 27.3).
+  - Explorer source verification (two compilers, via-IR, CREATE2 for the hook) has not been attempted.
+  - Checklist point 7 must still be done by hand on a live deployment (one real mint is the simplest proof).
+  - Uniswap's Universal Router / Quoter against this hook are untested; tests use a minimal router.
+  - The final renderer does not exist; mainnet cannot be deployed without it (the script enforces this).
+  - PROJECT must be able to receive ETH; the checklist simulates a transfer, but a multisig must be
+    confirmed on the real chain.
+  - Cross-block front-running of a large buyback queue (threat A26) is accepted by decision, not removed.
+  - Fork tests depend on a public endpoint for the initial state; publicnode stalled twice during this
+    work (one run also coincided with the machine sleeping). tools/fork-test.sh makes the runs fast and
+    repeatable; UPSTREAM_RPC_URL switches the endpoint.
+  - The fixtures are bound to the test deployer's collection address. A different deployer or nonce plan
+    in tests needs `node tools/solve-fixtures.mjs --chain-id <id> --collection <address> --count 1100
+    --out fixtures/locks-<id>.json` (a few minutes per chain id).
+  - Mainnet levels (54 / 86 bits) are not exercised end to end here; core's own tests and the miner's
+    benchmark cover them.
+  - An anvil process forking Base on port 8593 (pid 7664) was already running on this machine before this
+    work and is not mine; I left it alone. Every anvil I started has been stopped.

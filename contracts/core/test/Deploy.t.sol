@@ -25,7 +25,7 @@ contract DeployTest is Base {
         returns (Collection)
     {
         _wire();
-        return new Collection("Collection", "COLL", primes_, renderer_, token_, hook_, s, l, t);
+        return new Collection("PQuantum", "PQUANTUM", primes_, renderer_, token_, hook_, s, l, t);
     }
 
     function _expectBad(address primes_, address renderer_, address token_, address hook_, uint16 s, uint16 l, uint64 t)
@@ -33,7 +33,7 @@ contract DeployTest is Base {
     {
         _wire();
         vm.expectRevert(ICollection.BadDeployment.selector);
-        new Collection("Collection", "COLL", primes_, renderer_, token_, hook_, s, l, t);
+        new Collection("PQuantum", "PQUANTUM", primes_, renderer_, token_, hook_, s, l, t);
     }
 
     function test_constructor_ok() public {
@@ -45,8 +45,8 @@ contract DeployTest is Base {
         assertEq(d.START_BITS(), 54);
         assertEq(d.LAUNCH_BITS(), 86);
         assertEq(d.MINT_START(), T0);
-        assertEq(d.name(), "Collection");
-        assertEq(d.symbol(), "COLL");
+        assertEq(d.name(), "PQuantum");
+        assertEq(d.symbol(), "PQUANTUM");
         assertEq(d.revealCursor(), 1);
         assertEq(d.totalMinted(), 0);
         assertEq(d.currentLevel(), 86 * 240);
@@ -328,7 +328,7 @@ contract DeployTest is Base {
 
     function _createTestnet(address sweeper) internal returns (TestnetCollection) {
         return new TestnetCollection(
-            "Testnet", "TEST", primes, address(renderer), address(token), address(hook), 40, 40, T0, sweeper
+            "PQuantum", "PQUANTUM", primes, address(renderer), address(token), address(hook), 40, 40, T0, sweeper
         );
     }
 

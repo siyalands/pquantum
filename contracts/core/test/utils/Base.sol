@@ -58,8 +58,8 @@ abstract contract Base is Test {
             return abi.encodePacked(
                 type(Collection).creationCode,
                 abi.encode(
-                    "Collection",
-                    "COLL",
+                    "PQuantum",
+                    "PQUANTUM",
                     primes,
                     address(renderer),
                     address(token),
@@ -73,8 +73,8 @@ abstract contract Base is Test {
         return abi.encodePacked(
             type(CollectionHarness).creationCode,
             abi.encode(
-                "Collection",
-                "COLL",
+                "PQuantum",
+                "PQUANTUM",
                 primes,
                 address(renderer),
                 address(token),

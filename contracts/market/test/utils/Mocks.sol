@@ -17,11 +17,8 @@ contract MockCollection {
     IToken public token;
 
     uint256 internal _totalMinted;
-    mapping(uint256 => uint64) internal _mintedAt;
 
     bool public revertTotalMinted;
-    bool public revertMintedAt;
-    bool public burnGas;
 
     error CollectionBroken();
 
@@ -34,23 +31,13 @@ contract MockCollection {
         _totalMinted = n;
     }
 
-    function setMintedAt(uint256 id, uint64 ts) external {
-        _mintedAt[id] = ts;
-    }
-
-    function setBroken(bool total, bool minted) external {
+    function setBroken(bool total) external {
         revertTotalMinted = total;
-        revertMintedAt = minted;
     }
 
     function totalMinted() external view returns (uint256) {
         if (revertTotalMinted) revert CollectionBroken();
         return _totalMinted;
-    }
-
-    function mintedAt(uint256 id) external view returns (uint64) {
-        if (revertMintedAt) revert CollectionBroken();
-        return _mintedAt[id];
     }
 
     /// @notice The hook's share of a mint payment, pushed exactly as SPEC 11.4 does.

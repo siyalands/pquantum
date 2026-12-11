@@ -50,8 +50,8 @@ interface IOpenPool {
 ///         - Treasury: every ETH inflow (mint ETH, fees, royalties, gifts) is split into the project share
 ///           (`PROJECT_BPS`, paid to the immutable `PROJECT`) and the buyback queue.
 ///         - Buyback and burn: at the end of every swap, and in `buyback()`, queued ETH buys TOKEN in the pool
-///           and burns it, limited per block by `CAP_PER_BLOCK` and by a 1 % price move from the block-start
-///           price.
+///           and burns it, limited per block by 1/`CAP_DIVISOR` of the pool's ETH depth and by a 1 % price
+///           move from the block-start price.
 ///         - Liquidity: only the hook adds liquidity, once, in `openPool()`; it can never be removed.
 ///
 ///         There is no owner, admin, pause, upgrade path or setter. Every parameter is a constant or an
@@ -69,10 +69,14 @@ contract Hook is IHook {
 
     /// @notice Number of minted collection tokens from which the pool can be opened.
     uint256 public constant TRADING_OPENS_AT = 1016;
-    /// @notice Price at which the pool opens, in wei per whole TOKEN (10^18 base units). WORKING VALUE: the
-    ///         reference's 5 ETH : 1 000 000 TOKEN; not yet confirmed by the owner. This is the only place
-    ///         the number appears; the opening sqrt price and the minted amount are derived from it.
+    /// @notice Price at which the pool opens, in wei per whole TOKEN (10^18 base units): the reference's
+    ///         5 ETH : 1 000 000 TOKEN, confirmed by the owner as final. This is the only place the number
+    ///         appears; the opening sqrt price and the minted amount are derived from it.
     uint256 public constant LAUNCH_PRICE = 0.000005 ether;
+    /// @notice Gas that must be left in `receive()` for the lazy pool opening to be attempted. Opening costs
+    ///         about 350k gas; below the floor the attempt is not started at all (it could only burn the gas
+    ///         it was given), the ETH is accounted and `openPool()` stays callable by anyone.
+    uint256 public constant OPEN_GAS_FLOOR = 500_000;
     /// @notice Trade fee after the launch decay, in bps of the ETH side.
     uint256 public constant FEE_BPS = 500;
     /// @notice Trade fee at the moment trading opens, in bps.
@@ -83,6 +87,8 @@ contract Hook is IHook {
     uint256 public constant SHIFT_BPS = 100;
     /// @notice `floor(2^96 * sqrt(10000 / 10100))`: factor applied to the block-start sqrt price.
     uint256 public constant SHIFT_Q96 = 78834968213693974763009544974;
+    /// @notice The buyback may spend at most 1/`CAP_DIVISOR` of the pool's ETH depth per block (0.8 %).
+    uint256 public constant CAP_DIVISOR = 125;
     /// @notice Share of every inflow owed to `PROJECT`, in bps.
     uint256 public constant PROJECT_BPS = 2500;
     /// @notice Tick spacing of the pool.
@@ -122,8 +128,6 @@ contract Hook is IHook {
     /// @inheritdoc IHook
     address public immutable PROJECT;
     /// @inheritdoc IHook
-    uint256 public immutable CAP_PER_BLOCK;
-    /// @inheritdoc IHook
     uint160 public immutable INIT_SQRT_PRICE_X96;
 
     /// @dev `keccak256(abi.encode(poolKey))`.
@@ -139,12 +143,15 @@ contract Hook is IHook {
     // slot 1
     uint160 private _blockStartSqrt;
     uint96 private _spentInBlock;
-    // slot 2
+    // slot 2. `_liquidity` is the hook's full-range position, set once in `openPool()`. Nobody else can add
+    // liquidity and the mainnet hook has no code that removes it, so it is also the pool's whole liquidity.
+    // It fits 112 bits: the reserve is at most 2^96 - 1 wei and liquidity = reserve * sqrtPrice < reserve * 448.
     uint64 private _capBlock;
     uint64 private _tradingSince;
     bool private _launched;
+    uint112 internal _liquidity;
+    // slot 3 onwards: launch record and running totals (informational)
     uint128 private _launchEthUsed;
-    // slots 3-5: running totals (informational)
     uint128 private _totalFunded;
     uint128 private _totalFees;
     uint128 private _totalSpent;
@@ -160,30 +167,20 @@ contract Hook is IHook {
     /// @param collection Predicted address of the collection.
     /// @param weth WETH9.
     /// @param project Receiver of the project share. Can never be changed.
-    /// @param capPerBlock Maximum ETH the buyback may spend per block.
     /// @dev Reverts `BadDeployment` unless this contract's address carries exactly the flag bits `0x2ACC`
     ///      and all arguments are set.
-    constructor(
-        address poolManager,
-        address token,
-        address collection,
-        address weth,
-        address project,
-        uint256 capPerBlock
-    ) {
+    constructor(address poolManager, address token, address collection, address weth, address project) {
         if (uint160(address(this)) & FLAG_MASK != HOOK_FLAGS) revert BadDeployment();
         if (
             poolManager == address(0) || token == address(0) || collection == address(0) || weth == address(0)
                 || project == address(0)
         ) revert BadDeployment();
-        if (capPerBlock == 0 || capPerBlock > type(uint96).max) revert BadDeployment();
 
         POOL_MANAGER = poolManager;
         TOKEN = token;
         COLLECTION = collection;
         WETH = weth;
         PROJECT = project;
-        CAP_PER_BLOCK = capPerBlock;
 
         // sqrt price of LAUNCH_PRICE: floor(sqrt(floor(10^18 * 2^192 / LAUNCH_PRICE))), TOKEN base units per wei.
         uint256 sqrtPrice = Math.sqrt(FullMath.mulDiv(ONE_TOKEN, 1 << 192, LAUNCH_PRICE));
@@ -250,13 +247,14 @@ contract Hook is IHook {
     ///         buyback queue. ETH sent by the PoolManager or by WETH is not accounted here; the code that
     ///         asked for it does that.
     /// @dev Cannot revert for any realistic amount (it would need 2^128 wei). The only external call is the
-    ///      guarded attempt to open the pool when the collection pushes ETH while the pool is still closed:
-    ///      a self-call whose failure (gate not reached, PoolManager already unlocked, re-entrancy lock
-    ///      held, out of gas) is swallowed. `openPool()` stays callable by anyone.
+    ///      guarded attempt to open the pool when the collection pushes ETH while the pool is still closed
+    ///      and at least `OPEN_GAS_FLOOR` gas is left: a self-call whose failure (gate not reached,
+    ///      PoolManager already unlocked, re-entrancy lock held, out of gas) is swallowed. Below the floor
+    ///      nothing is attempted. `openPool()` stays callable by anyone.
     receive() external payable {
         if (msg.sender == POOL_MANAGER || msg.sender == WETH) return;
         _fund(msg.sender, msg.value);
-        if (!_launched && msg.sender == COLLECTION) {
+        if (!_launched && msg.sender == COLLECTION && gasleft() >= OPEN_GAS_FLOOR) {
             try IOpenPool(address(this)).openPool() {} catch {}
         }
     }
@@ -312,6 +310,7 @@ contract Hook is IHook {
 
         _launched = true;
         _tradingSince = uint64(block.timestamp);
+        _liquidity = uint112(liquidity);
 
         IPoolManager(POOL_MANAGER).initialize(_key(), INIT_SQRT_PRICE_X96);
         ITokenLaunch(TOKEN).launchMint(minted);
@@ -382,7 +381,8 @@ contract Hook is IHook {
     }
 
     /// @dev Liquidity of a full-range position at the opening price that needs at most the given amounts;
-    ///      0 if it would not fit the pool (`uint128` and the per-tick maximum).
+    ///      0 if it would not fit the pool (`uint128` and the per-tick maximum). With the ETH amount below
+    ///      2^96 the result is below 2^105 (the opening sqrt price is about 447.2), so it fits `_liquidity`.
     function _launchLiquidity(uint256 ethAmount, uint256 tokenAmount) private view returns (uint128) {
         if (ethAmount > type(uint96).max) return 0;
         uint128 liquidity = LiquidityAmounts.getLiquidityForAmounts(
@@ -531,7 +531,7 @@ contract Hook is IHook {
         // The buyback must never be able to block somebody's trade: if it cannot complete (for example the
         // PoolManager does not yet hold the TOKEN it bought because the swapper settles later, or the
         // caller left an ERC-20 marked as synced), it is undone and skipped. The ETH stays queued.
-        if (_queue != 0 && _spentInBlock < CAP_PER_BLOCK) {
+        if (_queue != 0 && _spentInBlock < _capAt(_blockStartSqrt)) {
             try IHook(address(this)).buybackInSwap() {} catch {}
         }
         return (IHooks.afterSwap.selector, feeDelta);
@@ -568,8 +568,22 @@ contract Hook is IHook {
         }
     }
 
+    /// @dev The per-block ETH cap for a block whose first trade found the pool at `sqrtPriceX96`:
+    ///      1/`CAP_DIVISOR` of the pool's ETH depth at that price, `liquidity * 2^96 / sqrtPriceX96`. Both
+    ///      inputs are out of a single transaction's reach: the liquidity never changes after `openPool()`
+    ///      and the price is the one recorded before the block's first trade. 0 while there is no pool;
+    ///      at least 1 wei once there is one, so that a pool with almost no ETH left cannot stall the queue.
+    function _capAt(uint256 sqrtPriceX96) private view returns (uint256 cap) {
+        uint256 liquidity_ = _liquidity;
+        if (liquidity_ == 0 || sqrtPriceX96 == 0) return 0;
+        // liquidity < 2^112, so the shift cannot overflow
+        cap = (liquidity_ << 96) / sqrtPriceX96 / CAP_DIVISOR;
+        if (cap == 0) return 1;
+        if (cap > type(uint96).max) cap = type(uint96).max;
+    }
+
     /// @dev Must run while the PoolManager is unlocked. Buys TOKEN with at most
-    ///      `min(queue, CAP_PER_BLOCK - spentInBlock)` ETH, never pushing the price beyond 1 % above the
+    ///      `min(queue, cap - spentInBlock)` ETH, never pushing the price beyond 1 % above the
     ///      block-start price, and burns what it bought. The swap is made by the hook itself, so no hook
     ///      callback runs for it: it pays no fee and cannot recurse.
     function _buyback() internal {
@@ -578,11 +592,13 @@ contract Hook is IHook {
         // Both callers touch the block first; a stale block record means there is nothing to measure against.
         if (block.number != _capBlock) return;
         uint256 spentBefore = _spentInBlock;
-        if (spentBefore >= CAP_PER_BLOCK) return;
-        uint256 budget = CAP_PER_BLOCK - spentBefore;
+        uint256 startSqrt = _blockStartSqrt;
+        uint256 cap = _capAt(startSqrt);
+        if (spentBefore >= cap) return;
+        uint256 budget = cap - spentBefore;
         if (budget > queued) budget = queued;
 
-        uint256 limit = FullMath.mulDiv(_blockStartSqrt, SHIFT_Q96, Q96);
+        uint256 limit = FullMath.mulDiv(startSqrt, SHIFT_Q96, Q96);
         (uint160 current,,,) = IPoolManager(POOL_MANAGER).getSlot0(POOL_ID);
         if (current <= limit || limit <= TickMath.MIN_SQRT_PRICE) return;
 
@@ -736,6 +752,21 @@ contract Hook is IHook {
     /// @inheritdoc IHook
     function projectDue() external view returns (uint256) {
         return _projectDue;
+    }
+
+    /// @inheritdoc IHook
+    function launchLiquidity() external view returns (uint128) {
+        return _liquidity;
+    }
+
+    /// @inheritdoc IHook
+    /// @dev Uses the recorded block-start price if the hook was already touched in this block, otherwise the
+    ///      pool's current price (which the first touch of this block would record).
+    function capNow() external view returns (uint256) {
+        if (!_launched) return 0;
+        if (block.number == _capBlock) return _capAt(_blockStartSqrt);
+        (uint160 sqrtPriceX96,,,) = IPoolManager(POOL_MANAGER).getSlot0(POOL_ID);
+        return _capAt(sqrtPriceX96);
     }
 
     /// @inheritdoc IHook

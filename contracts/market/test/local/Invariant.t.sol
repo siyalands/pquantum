@@ -210,7 +210,13 @@ contract Handler is Test {
         if (capBlock != block.number) return _flag("block not touched");
         uint160 expectedStart = capBlockBefore == block.number ? startBefore : priceBefore;
         if (start != expectedStart) _flag("block-start price is not the price before the block's first trade");
-        if (spentInBlock > hook.CAP_PER_BLOCK()) _flag("cap exceeded");
+        uint256 cap = hook.capNow();
+        if (spentInBlock > cap) _flag("cap exceeded");
+        // The cap is exactly 1/125 of the pool's ETH depth at the block-start price (at least 1 wei).
+        uint256 expected = FullMath.mulDiv(manager.getLiquidity(poolId), 1 << 96, start) / 125;
+        if (expected == 0) expected = 1;
+        if (cap != expected) _flag("cap is not depth / 125");
+        if (hook.launchLiquidity() != launchLiquidity) _flag("recorded liquidity changed");
         if (spentAfter != spentBefore) {
             buybacksSeen++;
             uint256 limit = FullMath.mulDiv(start, hook.SHIFT_Q96(), 1 << 96);
@@ -306,8 +312,10 @@ contract MarketInvariantTest is MarketFixture {
     /// @notice per-block limits and block-start anchoring, checked by the handler after every action
     function invariant_buybackLimits() public view {
         assertFalse(handler.violation(), handler.violationReason());
-        (, uint256 spentInBlock,) = hook.capState();
-        assertLe(spentInBlock, hook.CAP_PER_BLOCK());
+        (uint256 capBlock, uint256 spentInBlock,) = hook.capState();
+        if (capBlock == block.number) assertLe(spentInBlock, hook.capNow());
+        if (!hook.launched()) assertEq(hook.capNow(), 0);
+        else assertGt(hook.capNow(), 0, "an open pool always has a cap of at least 1 wei");
     }
 
     function afterInvariant() public {

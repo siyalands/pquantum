@@ -1,0 +1,52 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+cache_path = "cache"
+# No library of its own: forge-std is the copy vendored in contracts/core (v1.17.0).
+libs = ["../core/lib"]
+allow_paths = ["../core/lib"]
+remappings = ["forge-std/=../core/lib/forge-std/src/"]
+# This project compiles only its own glue (deployment library, scripts, tests, a test router). The contracts
+# themselves are NEVER compiled here: their creation code is read from the artifacts of contracts/core
+# (solc 0.8.35, osaka, 200 runs) and contracts/market (solc 0.8.26, cancun, 44 444 444 runs). The EVM version
+# below is the one the tests execute on; it must be osaka because the collection is built for it.
+solc = "0.8.35"
+evm_version = "osaka"
+via_ir = true
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"
+cbor_metadata = false
+ffi = false
+gas_limit = "18446744073709551615"
+fs_permissions = [
+    { access = "read", path = "../core/out" },
+    { access = "read", path = "../core/data" },
+    { access = "read", path = "../market/out" },
+    { access = "read", path = "./fixtures" },
+    { access = "read-write", path = "./deployments" },
+]
+ignored_warnings_from = ["../core/lib/"]
+
+[fuzz]
+runs = 64
+seed = "0x2acc"
+
+[invariant]
+runs = 16
+depth = 100
+fail_on_revert = true
+
+[fmt]
+line_length = 120
+tab_width = 4
+bracket_spacing = false
+int_types = "long"
+quote_style = "double"
+number_underscore = "preserve"
+sort_imports = true
+
+[lint]
+lint_on_build = false

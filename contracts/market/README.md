@@ -39,14 +39,29 @@ has those bits (about 16 000 tries, deterministic). The init code contains the c
 salt must be mined again whenever an argument (or the compiler output) changes.
 
 ```
+# Hook (the mainnet contract)
 forge script script/MineSalt.s.sol \
-  --sig "run(address,address,address,address,address,uint256)" \
-  <poolManager> <predictedToken> <predictedCollection> <weth> <project> <capPerBlock>
+  --sig "run(address,address,address,address,address)" \
+  <poolManager> <predictedToken> <predictedCollection> <weth> <project>
+# TestnetHook (one more constructor argument, so a different init code and salt)
+forge script script/MineSalt.s.sol \
+  --sig "runTestnet(address,address,address,address,address,address)" \
+  <poolManager> <predictedToken> <predictedCollection> <weth> <project> <sweeper>
 ```
 
-prints the hook address, the salt and the init-code hash. `predictedToken` / `predictedCollection` are the
+prints the hook address, the salt and the init-code hash (`runHash(bytes32)` searches for a given init-code
+hash). The deployment itself is done by `contracts/integration`, which mines the salt on the init code it
+sends. `predictedToken` / `predictedCollection` are the
 CREATE addresses the deployer account will produce afterwards (SPEC 2.2 step 2). The tests do exactly this in
 `MarketFixture._deploy`.
+
+## Buyback cap
+
+There is no cap parameter. The per-block cap is 1/125 (`CAP_DIVISOR`) of the pool's ETH depth at the
+block-start price: `capNow() = launchLiquidity() * 2^96 / blockStartSqrt / 125`, at least 1 wei once the pool
+exists, 0 before. The liquidity is the hook's own position and never changes; the price is the one recorded
+before the block's first trade, so nothing inside a transaction or a block can move the cap (SPEC 15.6).
+The 1 % price limit is unchanged. Names: the token is deployed as `PQuantum` / `PQ`.
 
 ## Tests
 
@@ -55,7 +70,7 @@ forge build
 forge test --no-match-contract Fork                                   # layer 1 (local) + invariants
 MAINNET_RPC_URL=https://ethereum-rpc.publicnode.com \
   forge test --match-contract Fork                                    # layer 2 (mainnet fork)
-forge test --match-test test_gas_swaps -vv --isolate                  # gas table
+forge test --match-test "test_gas_" -vv --isolate                     # gas table
 ```
 
 Without `MAINNET_RPC_URL` the fork contract is skipped. Any public endpoint works; `MAINNET_FORK_BLOCK` pins
@@ -65,13 +80,14 @@ a block if the endpoint serves history. Fuzz tests run 1 000 times; invariants 2
 
 | Call | Gas |
 |---|---|
-| sell exact TOKEN in, first trade of the block, buyback spends the cap | 250 439 |
-| buy exact ETH in, first trade of the block, buyback to the price limit | 191 646 |
-| sell exact TOKEN in, no buyback | 113 607 |
-| sell exact ETH out, no buyback | 113 580 |
-| buy exact TOKEN out, no buyback | 121 011 |
-| buy exact ETH in, no buyback | 114 479 |
-| `buyback()` | 118 319 |
+| sell exact TOKEN in, first trade of the block, buyback spends the cap | 250 299 |
+| buy exact ETH in, first trade of the block, buyback to the price limit | 192 395 |
+| sell exact TOKEN in, no buyback | 114 025 |
+| sell exact ETH out, no buyback | 114 870 |
+| buy exact TOKEN out, no buyback | 121 352 |
+| buy exact ETH in, no buyback | 114 893 |
+| `buyback()` | 119 585 |
+| `openPool()` (direct call, collection double; `test_gas_openPool`) | 391 146 |
 
 Excludes the 21 000 intrinsic gas; includes the test router's unlock, settlement and refund. The "with
 buyback" rows also carry the first-touch-of-block bookkeeping; a buyback adds roughly 80–135k gas.
