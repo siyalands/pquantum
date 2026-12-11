@@ -1,0 +1,1326 @@
+{
+ "machine": {
+  "cpu": "Apple M6",
+  "logicalCpus": 12,
+  "node": "v24.11.1",
+  "platform": "darwin 27.2.0",
+  "memGB": 24
+ },
+ "rates": [
+  {
+   "engine": "js",
+   "threads": 1,
+   "bits": 40,
+   "opsPerSec": 3324675,
+   "medianOpsPerSec": 2577112,
+   "samples": 48795,
+   "load": 24.8994140625
+  },
+  {
+   "engine": "js",
+   "threads": 1,
+   "bits": 64,
+   "opsPerSec": 2151261,
+   "medianOpsPerSec": 1727815,
+   "samples": 34460,
+   "load": 23.9462890625
+  },
+  {
+   "engine": "js",
+   "threads": 1,
+   "bits": 96,
+   "opsPerSec": 1058586,
+   "medianOpsPerSec": 847682,
+   "samples": 17436,
+   "load": 24.1904296875
+  },
+  {
+   "engine": "js",
+   "threads": 1,
+   "bits": 128,
+   "opsPerSec": 868291,
+   "medianOpsPerSec": 735987,
+   "samples": 14816,
+   "load": 24.1904296875
+  },
+  {
+   "engine": "js",
+   "threads": 1,
+   "bits": 256,
+   "opsPerSec": 497250,
+   "medianOpsPerSec": 409708,
+   "samples": 7346,
+   "load": 23.74755859375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 40,
+   "opsPerSec": 13539908,
+   "medianOpsPerSec": 7717011,
+   "samples": 66,
+   "load": 25.609375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 48,
+   "opsPerSec": 13797519,
+   "medianOpsPerSec": 8916499,
+   "samples": 70,
+   "load": 25.609375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 56,
+   "opsPerSec": 14341173,
+   "medianOpsPerSec": 11644523,
+   "samples": 80,
+   "load": 25.9609375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 64,
+   "opsPerSec": 13070502,
+   "medianOpsPerSec": 7894879,
+   "samples": 60,
+   "load": 25.9609375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 72,
+   "opsPerSec": 9735297,
+   "medianOpsPerSec": 6111410,
+   "samples": 56,
+   "load": 25.8037109375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 80,
+   "opsPerSec": 9866889,
+   "medianOpsPerSec": 7251756,
+   "samples": 57,
+   "load": 25.8037109375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 88,
+   "opsPerSec": 9076261,
+   "medianOpsPerSec": 6532318,
+   "samples": 53,
+   "load": 25.4990234375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 96,
+   "opsPerSec": 8455831,
+   "medianOpsPerSec": 5553906,
+   "samples": 49,
+   "load": 25.4990234375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 100,
+   "opsPerSec": 6591641,
+   "medianOpsPerSec": 4495513,
+   "samples": 42,
+   "load": 25.05859375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 128,
+   "opsPerSec": 6040000,
+   "medianOpsPerSec": 3576704,
+   "samples": 36,
+   "load": 25.1337890625
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 160,
+   "opsPerSec": 4509732,
+   "medianOpsPerSec": 2605936,
+   "samples": 27,
+   "load": 25.1337890625
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 192,
+   "opsPerSec": 3310986,
+   "medianOpsPerSec": 1992604,
+   "samples": 20,
+   "load": 26.244140625
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 256,
+   "opsPerSec": 1438651,
+   "medianOpsPerSec": 1103659,
+   "samples": 11,
+   "load": 26.14404296875
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 64,
+   "walksPerThread": 64,
+   "opsPerSec": 11189942,
+   "medianOpsPerSec": 7678341,
+   "samples": 62,
+   "load": 26.53271484375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 64,
+   "walksPerThread": 256,
+   "opsPerSec": 12297571,
+   "medianOpsPerSec": 7723672,
+   "samples": 67,
+   "load": 26.53271484375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 64,
+   "walksPerThread": 1024,
+   "opsPerSec": 12804759,
+   "medianOpsPerSec": 9380000,
+   "samples": 66,
+   "load": 25.52880859375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 64,
+   "walksPerThread": 4096,
+   "opsPerSec": 12752689,
+   "medianOpsPerSec": 10133831,
+   "samples": 76,
+   "load": 25.52880859375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 48,
+   "opsPerSec": 7543766,
+   "load": 25.0859375
+  },
+  {
+   "engine": "wasm",
+   "threads": 2,
+   "bits": 48,
+   "opsPerSec": 14115194,
+   "load": 26.27978515625
+  },
+  {
+   "engine": "wasm",
+   "threads": 4,
+   "bits": 48,
+   "opsPerSec": 23131312,
+   "load": 26.41748046875
+  },
+  {
+   "engine": "wasm",
+   "threads": 6,
+   "bits": 48,
+   "opsPerSec": 31718033,
+   "load": 26.30810546875
+  },
+  {
+   "engine": "wasm",
+   "threads": 8,
+   "bits": 48,
+   "opsPerSec": 39425126,
+   "load": 26.203125
+  },
+  {
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 48,
+   "opsPerSec": 52615522,
+   "load": 27.0673828125
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 64,
+   "opsPerSec": 6315740,
+   "load": 27.5419921875
+  },
+  {
+   "engine": "wasm",
+   "threads": 2,
+   "bits": 64,
+   "opsPerSec": 13861009,
+   "load": 27.09814453125
+  },
+  {
+   "engine": "wasm",
+   "threads": 4,
+   "bits": 64,
+   "opsPerSec": 20816797,
+   "load": 28.05078125
+  },
+  {
+   "engine": "wasm",
+   "threads": 6,
+   "bits": 64,
+   "opsPerSec": 30392487,
+   "load": 29.08740234375
+  },
+  {
+   "engine": "wasm",
+   "threads": 8,
+   "bits": 64,
+   "opsPerSec": 36761785,
+   "load": 29.240234375
+  },
+  {
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 64,
+   "opsPerSec": 46677522,
+   "load": 30.7421875
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 80,
+   "opsPerSec": 5170781,
+   "load": 30.1220703125
+  },
+  {
+   "engine": "wasm",
+   "threads": 2,
+   "bits": 80,
+   "opsPerSec": 9340592,
+   "load": 30.67236328125
+  },
+  {
+   "engine": "wasm",
+   "threads": 4,
+   "bits": 80,
+   "opsPerSec": 15440814,
+   "load": 31.83056640625
+  },
+  {
+   "engine": "wasm",
+   "threads": 6,
+   "bits": 80,
+   "opsPerSec": 22954920,
+   "load": 32.884765625
+  },
+  {
+   "engine": "wasm",
+   "threads": 8,
+   "bits": 80,
+   "opsPerSec": 27143593,
+   "load": 33.3740234375
+  },
+  {
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 80,
+   "opsPerSec": 34723109,
+   "load": 33.6640625
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 96,
+   "opsPerSec": 4457025,
+   "load": 32.81005859375
+  },
+  {
+   "engine": "wasm",
+   "threads": 2,
+   "bits": 96,
+   "opsPerSec": 8574613,
+   "load": 33.8662109375
+  },
+  {
+   "engine": "wasm",
+   "threads": 4,
+   "bits": 96,
+   "opsPerSec": 14967494,
+   "load": 32.99560546875
+  },
+  {
+   "engine": "wasm",
+   "threads": 6,
+   "bits": 96,
+   "opsPerSec": 20977234,
+   "load": 32.91552734375
+  },
+  {
+   "engine": "wasm",
+   "threads": 8,
+   "bits": 96,
+   "opsPerSec": 25042218,
+   "load": 34.36328125
+  },
+  {
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 96,
+   "opsPerSec": 30797090,
+   "load": 34.734375
+  },
+  {
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 128,
+   "opsPerSec": 3352053,
+   "load": 34.83544921875
+  },
+  {
+   "engine": "wasm",
+   "threads": 2,
+   "bits": 128,
+   "opsPerSec": 6265511,
+   "load": 33.32666015625
+  },
+  {
+   "engine": "wasm",
+   "threads": 4,
+   "bits": 128,
+   "opsPerSec": 11541994,
+   "load": 33.12890625
+  },
+  {
+   "engine": "wasm",
+   "threads": 6,
+   "bits": 128,
+   "opsPerSec": 15274499,
+   "load": 32.3173828125
+  },
+  {
+   "engine": "wasm",
+   "threads": 8,
+   "bits": 128,
+   "opsPerSec": 18957476,
+   "load": 32.53173828125
+  },
+  {
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 128,
+   "opsPerSec": 24602489,
+   "load": 32.72900390625
+  }
+ ],
+ "solves": [
+  {
+   "label": "1 core",
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 32,
+   "load": 29.6,
+   "reps": 20,
+   "meanSeconds": 0.085,
+   "minSeconds": 0.064,
+   "maxSeconds": 0.129,
+   "meanOpsOverExpected": 1.78,
+   "runs": [
+    {
+     "seconds": 0.108,
+     "opsOverExpected": 1.67,
+     "dps": 3712
+    },
+    {
+     "seconds": 0.09,
+     "opsOverExpected": 1.67,
+     "dps": 8268
+    },
+    {
+     "seconds": 0.08,
+     "opsOverExpected": 1.67,
+     "dps": 7014
+    },
+    {
+     "seconds": 0.105,
+     "opsOverExpected": 1.67,
+     "dps": 9545
+    },
+    {
+     "seconds": 0.129,
+     "opsOverExpected": 1.67,
+     "dps": 6298
+    },
+    {
+     "seconds": 0.105,
+     "opsOverExpected": 6.699,
+     "dps": 15274
+    },
+    {
+     "seconds": 0.093,
+     "opsOverExpected": 1.67,
+     "dps": 7001
+    },
+    {
+     "seconds": 0.094,
+     "opsOverExpected": 1.67,
+     "dps": 8037
+    },
+    {
+     "seconds": 0.071,
+     "opsOverExpected": 1.67,
+     "dps": 4959
+    },
+    {
+     "seconds": 0.064,
+     "opsOverExpected": 0.413,
+     "dps": 2507
+    },
+    {
+     "seconds": 0.075,
+     "opsOverExpected": 1.67,
+     "dps": 10596
+    },
+    {
+     "seconds": 0.093,
+     "opsOverExpected": 1.67,
+     "dps": 8711
+    },
+    {
+     "seconds": 0.066,
+     "opsOverExpected": 0.098,
+     "dps": 625
+    },
+    {
+     "seconds": 0.065,
+     "opsOverExpected": 1.67,
+     "dps": 8135
+    },
+    {
+     "seconds": 0.085,
+     "opsOverExpected": 1.67,
+     "dps": 8510
+    },
+    {
+     "seconds": 0.08,
+     "opsOverExpected": 1.67,
+     "dps": 3080
+    },
+    {
+     "seconds": 0.067,
+     "opsOverExpected": 1.67,
+     "dps": 8048
+    },
+    {
+     "seconds": 0.075,
+     "opsOverExpected": 1.67,
+     "dps": 10008
+    },
+    {
+     "seconds": 0.075,
+     "opsOverExpected": 1.67,
+     "dps": 5821
+    },
+    {
+     "seconds": 0.087,
+     "opsOverExpected": 1.67,
+     "dps": 8843
+    }
+   ]
+  },
+  {
+   "label": "1 core",
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 36,
+   "load": 29.6,
+   "reps": 20,
+   "meanSeconds": 0.14,
+   "minSeconds": 0.072,
+   "maxSeconds": 0.223,
+   "meanOpsOverExpected": 2.437,
+   "runs": [
+    {
+     "seconds": 0.1,
+     "opsOverExpected": 1.598,
+     "dps": 3668
+    },
+    {
+     "seconds": 0.223,
+     "opsOverExpected": 6.395,
+     "dps": 10927
+    },
+    {
+     "seconds": 0.115,
+     "opsOverExpected": 1.598,
+     "dps": 3900
+    },
+    {
+     "seconds": 0.13,
+     "opsOverExpected": 1.598,
+     "dps": 7733
+    },
+    {
+     "seconds": 0.116,
+     "opsOverExpected": 1.598,
+     "dps": 3074
+    },
+    {
+     "seconds": 0.161,
+     "opsOverExpected": 1.598,
+     "dps": 4344
+    },
+    {
+     "seconds": 0.12,
+     "opsOverExpected": 1.598,
+     "dps": 7752
+    },
+    {
+     "seconds": 0.193,
+     "opsOverExpected": 6.395,
+     "dps": 12192
+    },
+    {
+     "seconds": 0.132,
+     "opsOverExpected": 1.598,
+     "dps": 6531
+    },
+    {
+     "seconds": 0.121,
+     "opsOverExpected": 1.598,
+     "dps": 7957
+    },
+    {
+     "seconds": 0.174,
+     "opsOverExpected": 1.598,
+     "dps": 3397
+    },
+    {
+     "seconds": 0.125,
+     "opsOverExpected": 1.598,
+     "dps": 10838
+    },
+    {
+     "seconds": 0.136,
+     "opsOverExpected": 1.598,
+     "dps": 4123
+    },
+    {
+     "seconds": 0.223,
+     "opsOverExpected": 6.395,
+     "dps": 20287
+    },
+    {
+     "seconds": 0.131,
+     "opsOverExpected": 1.598,
+     "dps": 6509
+    },
+    {
+     "seconds": 0.128,
+     "opsOverExpected": 1.598,
+     "dps": 10193
+    },
+    {
+     "seconds": 0.072,
+     "opsOverExpected": 0.398,
+     "dps": 2433
+    },
+    {
+     "seconds": 0.091,
+     "opsOverExpected": 0.398,
+     "dps": 1462
+    },
+    {
+     "seconds": 0.109,
+     "opsOverExpected": 1.598,
+     "dps": 3389
+    },
+    {
+     "seconds": 0.205,
+     "opsOverExpected": 6.395,
+     "dps": 11460
+    }
+   ]
+  },
+  {
+   "label": "1 core",
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 40,
+   "load": 28.2,
+   "reps": 20,
+   "meanSeconds": 0.249,
+   "minSeconds": 0.113,
+   "maxSeconds": 0.636,
+   "meanOpsOverExpected": 1.687,
+   "runs": [
+    {
+     "seconds": 0.237,
+     "opsOverExpected": 1.524,
+     "dps": 9776
+    },
+    {
+     "seconds": 0.508,
+     "opsOverExpected": 3.383,
+     "dps": 12209
+    },
+    {
+     "seconds": 0.636,
+     "opsOverExpected": 5.07,
+     "dps": 12535
+    },
+    {
+     "seconds": 0.227,
+     "opsOverExpected": 1.524,
+     "dps": 8345
+    },
+    {
+     "seconds": 0.132,
+     "opsOverExpected": 0.381,
+     "dps": 2243
+    },
+    {
+     "seconds": 0.204,
+     "opsOverExpected": 1.524,
+     "dps": 4585
+    },
+    {
+     "seconds": 0.131,
+     "opsOverExpected": 0.381,
+     "dps": 2204
+    },
+    {
+     "seconds": 0.206,
+     "opsOverExpected": 1.524,
+     "dps": 4062
+    },
+    {
+     "seconds": 0.222,
+     "opsOverExpected": 1.524,
+     "dps": 4879
+    },
+    {
+     "seconds": 0.236,
+     "opsOverExpected": 1.524,
+     "dps": 8731
+    },
+    {
+     "seconds": 0.19,
+     "opsOverExpected": 1.524,
+     "dps": 9450
+    },
+    {
+     "seconds": 0.222,
+     "opsOverExpected": 1.524,
+     "dps": 8205
+    },
+    {
+     "seconds": 0.189,
+     "opsOverExpected": 1.524,
+     "dps": 9785
+    },
+    {
+     "seconds": 0.113,
+     "opsOverExpected": 0.381,
+     "dps": 900
+    },
+    {
+     "seconds": 0.124,
+     "opsOverExpected": 0.381,
+     "dps": 1922
+    },
+    {
+     "seconds": 0.244,
+     "opsOverExpected": 1.524,
+     "dps": 7706
+    },
+    {
+     "seconds": 0.215,
+     "opsOverExpected": 1.524,
+     "dps": 4494
+    },
+    {
+     "seconds": 0.483,
+     "opsOverExpected": 3.951,
+     "dps": 12472
+    },
+    {
+     "seconds": 0.243,
+     "opsOverExpected": 1.524,
+     "dps": 8937
+    },
+    {
+     "seconds": 0.212,
+     "opsOverExpected": 1.524,
+     "dps": 8611
+    }
+   ]
+  },
+  {
+   "label": "1 core",
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 44,
+   "load": 27.2,
+   "reps": 20,
+   "meanSeconds": 0.653,
+   "minSeconds": 0.271,
+   "maxSeconds": 1.187,
+   "meanOpsOverExpected": 1.305,
+   "runs": [
+    {
+     "seconds": 0.664,
+     "opsOverExpected": 1.732,
+     "dps": 10591
+    },
+    {
+     "seconds": 0.605,
+     "opsOverExpected": 1.079,
+     "dps": 6258
+    },
+    {
+     "seconds": 0.946,
+     "opsOverExpected": 2.069,
+     "dps": 11113
+    },
+    {
+     "seconds": 1.101,
+     "opsOverExpected": 2.035,
+     "dps": 12523
+    },
+    {
+     "seconds": 0.751,
+     "opsOverExpected": 1.593,
+     "dps": 8757
+    },
+    {
+     "seconds": 1.025,
+     "opsOverExpected": 2.085,
+     "dps": 12373
+    },
+    {
+     "seconds": 1.187,
+     "opsOverExpected": 2.433,
+     "dps": 15080
+    },
+    {
+     "seconds": 0.4,
+     "opsOverExpected": 1.153,
+     "dps": 4104
+    },
+    {
+     "seconds": 0.56,
+     "opsOverExpected": 0.974,
+     "dps": 4204
+    },
+    {
+     "seconds": 0.47,
+     "opsOverExpected": 0.924,
+     "dps": 5916
+    },
+    {
+     "seconds": 0.749,
+     "opsOverExpected": 1.23,
+     "dps": 6074
+    },
+    {
+     "seconds": 0.521,
+     "opsOverExpected": 0.946,
+     "dps": 3274
+    },
+    {
+     "seconds": 0.481,
+     "opsOverExpected": 0.924,
+     "dps": 3123
+    },
+    {
+     "seconds": 0.493,
+     "opsOverExpected": 1.123,
+     "dps": 2942
+    },
+    {
+     "seconds": 0.271,
+     "opsOverExpected": 0.395,
+     "dps": 1517
+    },
+    {
+     "seconds": 0.628,
+     "opsOverExpected": 1.219,
+     "dps": 8017
+    },
+    {
+     "seconds": 0.47,
+     "opsOverExpected": 0.964,
+     "dps": 6254
+    },
+    {
+     "seconds": 0.636,
+     "opsOverExpected": 1.266,
+     "dps": 3660
+    },
+    {
+     "seconds": 0.465,
+     "opsOverExpected": 0.821,
+     "dps": 4790
+    },
+    {
+     "seconds": 0.636,
+     "opsOverExpected": 1.131,
+     "dps": 6166
+    }
+   ]
+  },
+  {
+   "label": "1 core",
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 48,
+   "load": 30.9,
+   "reps": 8,
+   "meanSeconds": 2.145,
+   "minSeconds": 0.618,
+   "maxSeconds": 3.593,
+   "meanOpsOverExpected": 1.151,
+   "runs": [
+    {
+     "seconds": 2.085,
+     "opsOverExpected": 1.152,
+     "dps": 7397
+    },
+    {
+     "seconds": 3.593,
+     "opsOverExpected": 1.908,
+     "dps": 12451
+    },
+    {
+     "seconds": 3.447,
+     "opsOverExpected": 1.871,
+     "dps": 12207
+    },
+    {
+     "seconds": 0.618,
+     "opsOverExpected": 0.331,
+     "dps": 2144
+    },
+    {
+     "seconds": 1.622,
+     "opsOverExpected": 0.905,
+     "dps": 5491
+    },
+    {
+     "seconds": 1.258,
+     "opsOverExpected": 0.759,
+     "dps": 4797
+    },
+    {
+     "seconds": 1.816,
+     "opsOverExpected": 0.951,
+     "dps": 5883
+    },
+    {
+     "seconds": 2.721,
+     "opsOverExpected": 1.332,
+     "dps": 8725
+    }
+   ]
+  },
+  {
+   "label": "1 core",
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 50,
+   "load": 30.2,
+   "reps": 8,
+   "meanSeconds": 2.558,
+   "minSeconds": 0.658,
+   "maxSeconds": 5.511,
+   "meanOpsOverExpected": 0.826,
+   "runs": [
+    {
+     "seconds": 3.034,
+     "opsOverExpected": 0.885,
+     "dps": 4476
+    },
+    {
+     "seconds": 0.658,
+     "opsOverExpected": 0.208,
+     "dps": 836
+    },
+    {
+     "seconds": 1.896,
+     "opsOverExpected": 0.606,
+     "dps": 3085
+    },
+    {
+     "seconds": 1.52,
+     "opsOverExpected": 0.485,
+     "dps": 2173
+    },
+    {
+     "seconds": 1.114,
+     "opsOverExpected": 0.377,
+     "dps": 1662
+    },
+    {
+     "seconds": 3.36,
+     "opsOverExpected": 1.126,
+     "dps": 5409
+    },
+    {
+     "seconds": 3.372,
+     "opsOverExpected": 1.1,
+     "dps": 5503
+    },
+    {
+     "seconds": 5.511,
+     "opsOverExpected": 1.819,
+     "dps": 9612
+    }
+   ]
+  },
+  {
+   "label": "1 core",
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 52,
+   "load": 27.2,
+   "reps": 5,
+   "meanSeconds": 7.729,
+   "minSeconds": 5.183,
+   "maxSeconds": 9.88,
+   "meanOpsOverExpected": 1.239,
+   "runs": [
+    {
+     "seconds": 8.345,
+     "opsOverExpected": 1.293,
+     "dps": 6916
+    },
+    {
+     "seconds": 9.88,
+     "opsOverExpected": 1.571,
+     "dps": 8599
+    },
+    {
+     "seconds": 9.704,
+     "opsOverExpected": 1.653,
+     "dps": 8908
+    },
+    {
+     "seconds": 5.183,
+     "opsOverExpected": 0.766,
+     "dps": 4077
+    },
+    {
+     "seconds": 5.532,
+     "opsOverExpected": 0.911,
+     "dps": 4950
+    }
+   ]
+  },
+  {
+   "label": "1 core",
+   "engine": "wasm",
+   "threads": 1,
+   "bits": 54,
+   "load": 25.4,
+   "reps": 5,
+   "meanSeconds": 11.412,
+   "minSeconds": 5.415,
+   "maxSeconds": 21.345,
+   "meanOpsOverExpected": 0.942,
+   "runs": [
+    {
+     "seconds": 21.345,
+     "opsOverExpected": 1.746,
+     "dps": 9225
+    },
+    {
+     "seconds": 10.144,
+     "opsOverExpected": 0.831,
+     "dps": 4414
+    },
+    {
+     "seconds": 5.852,
+     "opsOverExpected": 0.474,
+     "dps": 2444
+    },
+    {
+     "seconds": 14.306,
+     "opsOverExpected": 1.187,
+     "dps": 6131
+    },
+    {
+     "seconds": 5.415,
+     "opsOverExpected": 0.47,
+     "dps": 2462
+    }
+   ]
+  },
+  {
+   "label": "all cores",
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 48,
+   "load": 26.1,
+   "reps": 8,
+   "meanSeconds": 0.803,
+   "minSeconds": 0.581,
+   "maxSeconds": 1.056,
+   "meanOpsOverExpected": 2.034,
+   "runs": [
+    {
+     "seconds": 0.782,
+     "opsOverExpected": 2.434,
+     "dps": 241228
+    },
+    {
+     "seconds": 0.69,
+     "opsOverExpected": 0.921,
+     "dps": 82755
+    },
+    {
+     "seconds": 0.857,
+     "opsOverExpected": 2.066,
+     "dps": 190897
+    },
+    {
+     "seconds": 1.056,
+     "opsOverExpected": 2.515,
+     "dps": 262719
+    },
+    {
+     "seconds": 0.638,
+     "opsOverExpected": 1.773,
+     "dps": 177308
+    },
+    {
+     "seconds": 0.943,
+     "opsOverExpected": 2.715,
+     "dps": 275720
+    },
+    {
+     "seconds": 0.876,
+     "opsOverExpected": 2.289,
+     "dps": 215897
+    },
+    {
+     "seconds": 0.581,
+     "opsOverExpected": 1.559,
+     "dps": 164510
+    }
+   ]
+  },
+  {
+   "label": "all cores",
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 52,
+   "load": 29.5,
+   "reps": 8,
+   "meanSeconds": 1.387,
+   "minSeconds": 1.003,
+   "maxSeconds": 1.9,
+   "meanOpsOverExpected": 1.366,
+   "runs": [
+    {
+     "seconds": 1.318,
+     "opsOverExpected": 1.281,
+     "dps": 221194
+    },
+    {
+     "seconds": 1.771,
+     "opsOverExpected": 1.693,
+     "dps": 289368
+    },
+    {
+     "seconds": 1.248,
+     "opsOverExpected": 1.263,
+     "dps": 216945
+    },
+    {
+     "seconds": 1.069,
+     "opsOverExpected": 0.97,
+     "dps": 167552
+    },
+    {
+     "seconds": 1.228,
+     "opsOverExpected": 1.244,
+     "dps": 214380
+    },
+    {
+     "seconds": 1.9,
+     "opsOverExpected": 1.975,
+     "dps": 337230
+    },
+    {
+     "seconds": 1.556,
+     "opsOverExpected": 1.482,
+     "dps": 254309
+    },
+    {
+     "seconds": 1.003,
+     "opsOverExpected": 1.018,
+     "dps": 173517
+    }
+   ]
+  },
+  {
+   "label": "all cores",
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 56,
+   "load": 32.5,
+   "reps": 8,
+   "meanSeconds": 4.474,
+   "minSeconds": 2.014,
+   "maxSeconds": 7.607,
+   "meanOpsOverExpected": 1.033,
+   "runs": [
+    {
+     "seconds": 6.572,
+     "opsOverExpected": 1.472,
+     "dps": 152563
+    },
+    {
+     "seconds": 4.116,
+     "opsOverExpected": 0.98,
+     "dps": 101093
+    },
+    {
+     "seconds": 2.123,
+     "opsOverExpected": 0.46,
+     "dps": 47172
+    },
+    {
+     "seconds": 3.287,
+     "opsOverExpected": 0.764,
+     "dps": 78903
+    },
+    {
+     "seconds": 7.607,
+     "opsOverExpected": 1.785,
+     "dps": 184880
+    },
+    {
+     "seconds": 2.014,
+     "opsOverExpected": 0.403,
+     "dps": 40945
+    },
+    {
+     "seconds": 4.391,
+     "opsOverExpected": 1.042,
+     "dps": 107591
+    },
+    {
+     "seconds": 5.683,
+     "opsOverExpected": 1.36,
+     "dps": 140124
+    }
+   ]
+  },
+  {
+   "label": "all cores",
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 60,
+   "load": 39.8,
+   "reps": 4,
+   "meanSeconds": 12.717,
+   "minSeconds": 10.113,
+   "maxSeconds": 14.352,
+   "meanOpsOverExpected": 0.755,
+   "runs": [
+    {
+     "seconds": 14.352,
+     "opsOverExpected": 0.858,
+     "dps": 88561
+    },
+    {
+     "seconds": 13.262,
+     "opsOverExpected": 0.771,
+     "dps": 79161
+    },
+    {
+     "seconds": 10.113,
+     "opsOverExpected": 0.598,
+     "dps": 61234
+    },
+    {
+     "seconds": 13.141,
+     "opsOverExpected": 0.795,
+     "dps": 81667
+    }
+   ]
+  },
+  {
+   "label": "all cores",
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 62,
+   "load": 43.2,
+   "reps": 4,
+   "meanSeconds": 16.894,
+   "minSeconds": 3.601,
+   "maxSeconds": 34.412,
+   "meanOpsOverExpected": 0.622,
+   "runs": [
+    {
+     "seconds": 23.854,
+     "opsOverExpected": 0.88,
+     "dps": 147025
+    },
+    {
+     "seconds": 3.601,
+     "opsOverExpected": 0.128,
+     "dps": 20982
+    },
+    {
+     "seconds": 34.412,
+     "opsOverExpected": 1.277,
+     "dps": 212348
+    },
+    {
+     "seconds": 5.71,
+     "opsOverExpected": 0.202,
+     "dps": 33680
+    }
+   ]
+  },
+  {
+   "label": "all cores",
+   "engine": "wasm",
+   "threads": 12,
+   "bits": 64,
+   "load": 39.1,
+   "reps": 3,
+   "meanSeconds": 92.354,
+   "minSeconds": 79.009,
+   "maxSeconds": 115.985,
+   "meanOpsOverExpected": 1.352,
+   "runs": [
+    {
+     "seconds": 115.985,
+     "opsOverExpected": 1.687,
+     "dps": 331347
+    },
+    {
+     "seconds": 79.009,
+     "opsOverExpected": 1.162,
+     "dps": 227991
+    },
+    {
+     "seconds": 82.068,
+     "opsOverExpected": 1.206,
+     "dps": 236286
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,1579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel character directions</title>
+<style>
+  :root {
+    --bg: #17151a; --panel: #201d24; --line: #34303a; --text: #ece7e1; --mute: #9b94a1; --accent: #f0c766;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  header { padding: 28px 32px 8px; max-width: 1800px; margin: 0 auto; }
+  header h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: .01em; }
+  header p { margin: 0; color: var(--mute); max-width: 880px; }
+  main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 20px 32px 40px; max-width: 1800px; margin: 0 auto; }
+  body.only main { grid-template-columns: 1fr; max-width: 1100px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; min-width: 0; }
+  .tag { font: 600 11px/1 ui-monospace, Menlo, monospace; letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }
+  h2 { margin: 6px 0 8px; font-size: 26px; }
+  .idea { margin: 0 0 12px; color: #d6d0c9; }
+  .spec { font: 12px/1.6 ui-monospace, Menlo, monospace; color: var(--mute); margin-bottom: 10px; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 16px; }
+  .swatches i { width: 12px; height: 12px; display: block; border-radius: 2px; }
+  .hero { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 14px; }
+  .hero canvas { width: 240px; height: 240px; flex: none; border-radius: 6px; }
+  .traits { flex: 1; min-width: 0; font-size: 13px; }
+  .traits table { border-collapse: collapse; width: 100%; }
+  .traits td { padding: 2px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .traits td:first-child { color: var(--mute); width: 42%; padding-right: 8px; }
+  .seed { font: 10px/1.4 ui-monospace, Menlo, monospace; color: #6f6875; word-break: break-all; margin-top: 8px; }
+  button { background: var(--accent); color: #1b1710; border: 0; border-radius: 6px; padding: 8px 14px;
+    font: 600 13px/1 inherit; font-family: inherit; cursor: pointer; margin: 4px 0 14px; }
+  button:hover { filter: brightness(1.08); }
+  .wall { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  body.only .wall { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
+  body.wallonly header, body.wallonly .idea, body.wallonly .spec, body.wallonly .swatches,
+  body.wallonly .hero, body.wallonly button { display: none; }
+  body.wallonly h2 { margin-bottom: 14px; }
+  .wall canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: 4px; cursor: pointer; }
+  .wall canvas:hover { outline: 2px solid var(--accent); }
+  canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
+  .warn { color: #ff8a7a; font: 11px ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+  @media (max-width: 1250px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pixel characters: three directions</h1>
+  <p>Every character below is drawn live in this page from a 256-bit seed: each slot reads 16 bits of the seed, makes a weighted pick (including "None"), a few clash rules tidy up, and the sprites are stacked on a small indexed grid. This is the same recipe a Solidity renderer will follow. Click any character on a wall to inspect it.</p>
+</header>
+<main id="main"></main>
+<script>
+// Deterministic seed -> traits -> indexed pixels renderer.
+// Deliberately simple so it can be ported 1:1 to a Solidity renderer:
+//   * seed is 256 bits; slot i reads the 16-bit word at bits [16i, 16i+16)
+//   * weighted pick: r = word mod totalWeight, walk the cumulative weights
+//   * clash rules are applied in order after all picks
+//   * sprites are rows of palette chars; '.' is transparent
+//   * every pixel of the "ch" (character) layer gets a 1px outline on its
+//     transparent 4-neighbours, using the fixed '0' colour
+//   * layers composite as bg -> ch (+outline) -> fx (no outline)
+const Engine = (() => {
+  const T = 255; // transparent index
+
+  function hexToRgb(h) {
+    return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  }
+
+  function partsOf(opt) {
+    if (opt.parts) return opt.parts;
+    if (opt.p || opt.rect) return [opt];
+    return [];
+  }
+
+  function expandRows(part) {
+    if (!part.p) return [];
+    if (!part.mx) return part.p;
+    // mirror: rows hold the left half, right half is the reverse
+    return part.p.map((r) => r + r.split('').reverse().join(''));
+  }
+
+  // Builds palette + lookup tables and validates sprite data.
+  function prepare(D) {
+    const pal = [];
+    const idx = (h) => {
+      h = h.toLowerCase();
+      let i = pal.indexOf(h);
+      if (i < 0) { pal.push(h); i = pal.length - 1; }
+      return i;
+    };
+    D._fixed = {};
+    for (const [c, h] of Object.entries(D.fixed)) D._fixed[c] = idx(h);
+    const rampChars = {};
+    D.slots.forEach((s, si) => {
+      if (!s.ramp) return;
+      s.ramp.split('').forEach((c) => (rampChars[c] = si));
+      for (const o of s.options) {
+        if (o.c.length !== s.ramp.length) warn(D, `${s.id}/${o.n}: ramp length ${o.c.length} != ${s.ramp.length}`);
+        o._c = o.c.map(idx);
+      }
+    });
+    D._rampChars = rampChars;
+    D._palette = pal;
+    D._rgb = pal.map(hexToRgb);
+    if (pal.length > 64) warn(D, `palette has ${pal.length} colours (> 64)`);
+    if (D.slots.length > 16) warn(D, `more than 16 slots`);
+    // validate sprites
+    for (const s of D.slots) {
+      if (s.ramp) continue;
+      for (const o of s.options) {
+        for (const part of partsOf(o)) {
+          const rows = expandRows(part);
+          if (!rows.length) continue;
+          const w = rows[0].length;
+          rows.forEach((r, ri) => {
+            if (r.length !== w) warn(D, `${s.id}/${o.n}: row ${ri} width ${r.length} != ${w}`);
+            for (const c of r) {
+              if (c !== '.' && !(c in D._fixed) && !(c in rampChars)) warn(D, `${s.id}/${o.n}: unknown char '${c}'`);
+            }
+          });
+          part._rows = rows;
+          part._w = w;
+        }
+      }
+    }
+    return D;
+  }
+
+  function warn(D, msg) {
+    (D._warnings = D._warnings || []).push(msg);
+    console.warn(`[${D.name}] ${msg}`);
+  }
+
+  function words(hex) {
+    hex = hex.replace(/^0x/, '').padStart(64, '0');
+    const w = [];
+    for (let i = 0; i < 16; i++) {
+      const end = 64 - 4 * i;
+      w.push(parseInt(hex.slice(end - 4, end), 16));
+    }
+    return w;
+  }
+
+  function pickIndex(options, r) {
+    let total = 0;
+    for (const o of options) total += o.w;
+    let t = r % total;
+    for (let i = 0; i < options.length; i++) {
+      if (t < options[i].w) return i;
+      t -= options[i].w;
+    }
+    return options.length - 1;
+  }
+
+  function roll(D, hex) {
+    const w = words(hex);
+    const picks = {};
+    D.slots.forEach((s, i) => (picks[s.id] = pickIndex(s.options, w[i])));
+    const nameOf = (slot) => D.slots.find((s) => s.id === slot).options[picks[slot]].n;
+    for (const rule of D.clashes || []) {
+      const [ifSlot, ifNames] = rule.if;
+      const cur = nameOf(ifSlot);
+      const hit = ifNames === '*' ? cur !== 'None' : ifNames.includes(cur);
+      if (!hit) continue;
+      const [setSlot, to] = rule.set;
+      if (rule.from && !rule.from.includes(nameOf(setSlot))) continue;
+      const s = D.slots.find((x) => x.id === setSlot);
+      picks[setSlot] = s.options.findIndex((o) => o.n === to);
+    }
+    return picks;
+  }
+
+  function render(D, picks) {
+    const N = D.size;
+    const cmap = Object.assign({}, D._fixed);
+    const rampOwner = {};
+    D.slots.forEach((s) => {
+      if (!s.ramp) return;
+      const o = s.options[picks[s.id]];
+      s.ramp.split('').forEach((c, i) => {
+        cmap[c] = o._c[i];
+        rampOwner[c] = s.id;
+      });
+    });
+    const anchors = {};
+    D.slots.forEach((s) => {
+      if (s.ramp) return;
+      const o = s.options[picks[s.id]];
+      if (o.a) Object.assign(anchors, o.a);
+    });
+    const used = new Set();
+    const bg = new Uint8Array(N * N).fill(T);
+    const ch = new Uint8Array(N * N).fill(T);
+    const fx = new Uint8Array(N * N).fill(T);
+    const bufs = { bg, ch, fx };
+
+    const list = [];
+    D.slots.forEach((s, si) => {
+      if (s.ramp) return;
+      const o = s.options[picks[s.id]];
+      if (o.fill) bg.fill(cmap[o.fill]), o.fill in rampOwner && used.add(rampOwner[o.fill]);
+      partsOf(o).forEach((part, pi) =>
+        list.push({ part, z: part.z ?? s.z ?? 0, layer: part.layer || s.layer || 'ch', si, pi })
+      );
+    });
+    list.sort((a, b) => a.z - b.z || a.si - b.si || a.pi - b.pi);
+
+    for (const { part, layer } of list) {
+      const buf = bufs[layer];
+      const ox = (part.x || 0) + (part.ax ? anchors[part.ax] : 0);
+      const oy = (part.y || 0) + (part.ay ? anchors[part.ay] : 0);
+      if (part.rect) {
+        const [rx, ry, rw, rh, c] = part.rect;
+        for (let y = ry; y < ry + rh; y++)
+          for (let x = rx; x < rx + rw; x++) if (x >= 0 && y >= 0 && x < N && y < N) buf[y * N + x] = cmap[c];
+        if (c in rampOwner) used.add(rampOwner[c]);
+        continue;
+      }
+      const rows = part._rows;
+      if (!rows || !rows.length) continue;
+      const h = rows.length, w = part._w;
+      const tile = part.tile; // [x, y, w, h] region to repeat the sprite over
+      const plot = (x, y, c) => {
+        if (c === '.' || x < 0 || y < 0 || x >= N || y >= N) return;
+        if (part.clip && buf[y * N + x] === T) return; // clip: only over pixels already drawn
+        buf[y * N + x] = cmap[c];
+        if (c in rampOwner) used.add(rampOwner[c]);
+      };
+      if (tile) {
+        const [tx, ty, tw, th] = tile;
+        for (let y = ty; y < ty + th; y++)
+          for (let x = tx; x < tx + tw; x++) plot(x, y, rows[(y - ty) % h][(x - tx) % w]);
+      } else {
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) plot(ox + x, oy + y, rows[y][x]);
+      }
+    }
+
+    // outline pass on the character layer
+    const ol = D._fixed['0'];
+    const out = new Uint8Array(N * N);
+    for (let y = 0; y < N; y++)
+      for (let x = 0; x < N; x++) {
+        const i = y * N + x;
+        if (ch[i] !== T) { out[i] = ch[i]; continue; }
+        const n =
+          (x > 0 && ch[i - 1] !== T) || (x < N - 1 && ch[i + 1] !== T) ||
+          (y > 0 && ch[i - N] !== T) || (y < N - 1 && ch[i + N] !== T);
+        out[i] = n ? ol : bg[i];
+      }
+    for (let i = 0; i < N * N; i++) if (fx[i] !== T) out[i] = fx[i];
+    return { pixels: out, used };
+  }
+
+  function traits(D, picks, used) {
+    const t = [];
+    D.slots.forEach((s) => {
+      if (s.ramp && !used.has(s.id)) return;
+      t.push([s.label, s.options[picks[s.id]].n]);
+    });
+    return t;
+  }
+
+  function draw(D, canvas, hex) {
+    const picks = roll(D, hex);
+    const { pixels, used } = render(D, picks);
+    const N = D.size;
+    canvas.width = N;
+    canvas.height = N;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(N, N);
+    for (let i = 0; i < N * N; i++) {
+      const c = D._rgb[pixels[i]] || [255, 0, 255];
+      img.data[i * 4] = c[0];
+      img.data[i * 4 + 1] = c[1];
+      img.data[i * 4 + 2] = c[2];
+      img.data[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return traits(D, picks, used);
+  }
+
+  return { prepare, roll, render, draw, traits, words };
+})();
+
+</script>
+<script>
+const DIRECTIONS = {};
+</script>
+<script>
+// Direction A: Geodes
+// Stone creatures that have cracked open just enough to show the crystal inside.
+// Grid 28x28. Light comes from the top left.
+// Chars: '.' transparent, '0' outline/dark, 1-4 stone ramp (shadow..highlight),
+// a-c crystal ramp (dark..light), x-y backdrop ramp (base, pattern),
+// capitals are fixed colours.
+DIRECTIONS.geodes = {
+  name: 'Geodes',
+  size: 28,
+  idea:
+    'Little stone creatures, each split open somewhere to show the crystal it grew around: a crown of spikes, a pocket, a hairline fissure. They wear moss, nests and beanies and carry small useful things; the crack is the only nod to lock-breaking, and you can miss it.',
+  note: 'stone (6) and crystal (5) are swappable ramps; the body anchors (top, left, right) place hats and arms on any of the 6 forms.',
+  fixed: {
+    0: '#2a1f2d', // outline
+    W: '#fff8ec',
+    M: '#45702b', // moss dark
+    N: '#86b33f', // moss light
+    R: '#d24a36',
+    U: '#922c2e', // red shadow
+    Y: '#f4cf4b',
+    O: '#ef8a2c',
+    P: '#f39cb8',
+    B: '#6a4428', // wood
+    C: '#a8743f', // wood light
+    S: '#7d8796', // steel
+    T: '#d4dae2', // steel light
+  },
+  slots: [
+    {
+      id: 'ground', label: 'Backdrop', ramp: 'xy',
+      options: [
+        { n: 'Lilac', w: 20, c: ['#cfbfdc', '#b9a5cc'] },
+        { n: 'Sage', w: 20, c: ['#c4d2ae', '#a9bd92'] },
+        { n: 'Sky', w: 20, c: ['#b5d7e6', '#97c0d4'] },
+        { n: 'Peach', w: 20, c: ['#f3cfb2', '#e3b18f'] },
+        { n: 'Night', w: 12, c: ['#2f3654', '#424b70'] },
+      ],
+    },
+    {
+      id: 'scene', label: 'Scene', layer: 'bg', z: 0,
+      options: [
+        { n: 'Plain', w: 26, fill: 'x' },
+        { n: 'Horizon', w: 18, fill: 'x', rect: [0, 23, 28, 5, 'y'] },
+        { n: 'Dots', w: 14, fill: 'x', p: ['y...', '....', '..y.', '....'], tile: [0, 0, 28, 28] },
+        { n: 'Diagonals', w: 10, fill: 'x', p: ['y...', '.y..', '..y.', '...y'], tile: [0, 0, 28, 28] },
+        { n: 'Lines', w: 10, fill: 'x', p: ['y', 'x', 'x'], tile: [0, 0, 28, 28] },
+        {
+          n: 'Big sun', w: 12, fill: 'x',
+          p: [
+            '...yyyy...',
+            '.yyyyyyyy.',
+            '.yyyyyyyy.',
+            'yyyyyyyyyy',
+            'yyyyyyyyyy',
+            'yyyyyyyyyy',
+            'yyyyyyyyyy',
+            '.yyyyyyyy.',
+            '.yyyyyyyy.',
+            '...yyyy...',
+          ],
+          x: 16, y: 2,
+        },
+      ],
+    },
+    {
+      id: 'stone', label: 'Stone', ramp: '1234',
+      options: [
+        { n: 'Granite', w: 22, c: ['#5f5a5e', '#857e7e', '#aca49f', '#d6cec6'] },
+        { n: 'Sandstone', w: 20, c: ['#8a5a3c', '#b47c50', '#d6a46e', '#f0d29c'] },
+        { n: 'Basalt', w: 14, c: ['#3c3e48', '#555865', '#727684', '#9aa0ad'] },
+        { n: 'Red clay', w: 16, c: ['#7c3529', '#a54c36', '#cb6f4d', '#e9a07a'] },
+        { n: 'Slate', w: 16, c: ['#3e4c68', '#57688b', '#778bb0', '#a8b8d4'] },
+        { n: 'Marble', w: 8, c: ['#9e98a6', '#c0bbc6', '#ded9e2', '#f8f5f2'] },
+      ],
+    },
+    {
+      id: 'crystal', label: 'Crystal', ramp: 'abc',
+      options: [
+        { n: 'Amethyst', w: 24, c: ['#5b2a86', '#9d52d6', '#ddb0ff'] },
+        { n: 'Citrine', w: 20, c: ['#a8620d', '#f2a81d', '#ffe680'] },
+        { n: 'Aquamarine', w: 20, c: ['#136b7d', '#26b4ca', '#aef3f6'] },
+        { n: 'Ruby', w: 14, c: ['#7d1230', '#d62c4c', '#ff9fae'] },
+        { n: 'Emerald', w: 12, c: ['#0f6b3a', '#2cc066', '#aaf8bb'] },
+      ],
+    },
+    {
+      id: 'form', label: 'Form', z: 10,
+      options: [
+        {
+          n: 'Boulder', w: 24, a: { hy: 9, lx: 5, rx: 22 },
+          parts: [
+            { layer: 'bg', z: 1, x: 4, y: 25, p: ['.yyyyyyyyyyyyyyyyyy.', '...yyyyyyyyyyyyyy...'] },
+            {
+              x: 5, y: 9,
+              p: [
+                '.....33333322.....',
+                '...334443333222...',
+                '..33444433332222..',
+                '.3334433333222221.',
+                '333433333222222211',
+                '333333332222222211',
+                '333332222222222211',
+                '333322222222322211',
+                '333222222222222211',
+                '332222222222222111',
+                '332222222222222111',
+                '322232222222222111',
+                '322222222222221111',
+                '222222222222211111',
+                '222222222222111111',
+                '.2222222222111111.',
+                '..11111111111111..',
+              ],
+            },
+          ],
+        },
+        {
+          n: 'Menhir', w: 16, a: { hy: 7, lx: 7, rx: 20 },
+          parts: [
+            { layer: 'bg', z: 1, x: 6, y: 25, p: ['.yyyyyyyyyyyyyy.', '...yyyyyyyyyy...'] },
+            {
+              x: 7, y: 6,
+              p: [
+                '....3332......',
+                '..33443322....',
+                '.3344433222...',
+                '.33443333222..',
+                '3343333322221.',
+                '33333322222211',
+                '33332222222211',
+                '33322222222211',
+                '33322222222111',
+                '33222222222111',
+                '33222222222111',
+                '33222232222111',
+                '32222222222111',
+                '32222222222111',
+                '32222222222111',
+                '32222222221111',
+                '22222222221111',
+                '22222222211111',
+                '22222222111111',
+                '11111111111111',
+              ],
+            },
+          ],
+        },
+        {
+          n: 'Slab', w: 16, a: { hy: 11, lx: 3, rx: 24 },
+          parts: [
+            { layer: 'bg', z: 1, x: 2, y: 25, p: ['.yyyyyyyyyyyyyyyyyyyyyy.', '...yyyyyyyyyyyyyyyyyy...'] },
+            {
+              x: 3, y: 11,
+              p: [
+                '......3333333322......',
+                '...3344443333332222...',
+                '.33344443333332222221.',
+                '3334433333322222222211',
+                '3333333222222222222211',
+                '3333322222222222222211',
+                '3333222222222222222111',
+                '3332222222222222222111',
+                '3322222222232222222111',
+                '3322222222222222222111',
+                '3222222222222222221111',
+                '3222222222222222211111',
+                '2222222222222222111111',
+                '2222222222222221111111',
+                '.11111111111111111111.',
+              ],
+            },
+          ],
+        },
+        {
+          n: 'Egg', w: 16, a: { hy: 7, lx: 6, rx: 21 },
+          parts: [
+            { layer: 'bg', z: 1, x: 5, y: 25, p: ['.yyyyyyyyyyyyyyyy.', '...yyyyyyyyyyyy...'] },
+            {
+              x: 6, y: 7,
+              p: [
+                '......3332......',
+                '....33443322....',
+                '...3344433222...',
+                '..334443333222..',
+                '..334433332222..',
+                '.33443333322221.',
+                '.33333332222221.',
+                '3333333222222211',
+                '3333322222222211',
+                '3333222222222211',
+                '3332222222222211',
+                '3322222222222111',
+                '3322222322222111',
+                '3222222222222111',
+                '3222222222221111',
+                '3222222222221111',
+                '2222222222211111',
+                '.22222222221111.',
+                '...1111111111...',
+              ],
+            },
+          ],
+        },
+        {
+          n: 'Knobbly', w: 14, a: { hy: 9, lx: 4, rx: 23 },
+          parts: [
+            { layer: 'bg', z: 1, x: 3, y: 25, p: ['.yyyyyyyyyyyyyyyyyyyy.', '...yyyyyyyyyyyyyyyy...'] },
+            {
+              x: 4, y: 8,
+              p: [
+                '...3332.......332...',
+                '..334332.....33322..',
+                '.33443322..33333222.',
+                '3344433322333332222.',
+                '33444333333333222211',
+                '33443333333322222211',
+                '33333333222222222211',
+                '33333322222222222211',
+                '.333322222222222211.',
+                '.333222222222222211.',
+                '33332222222222222211',
+                '33322222222222222111',
+                '33222222322222222111',
+                '32222222222222221111',
+                '32222222222222211111',
+                '22222222222222111111',
+                '.222222222221111111.',
+                '..1111111111111111..',
+              ],
+            },
+          ],
+        },
+        {
+          n: 'Cut', w: 10, a: { hy: 8, lx: 6, rx: 21 },
+          parts: [
+            { layer: 'bg', z: 1, x: 5, y: 25, p: ['.yyyyyyyyyyyyyyyy.', '...yyyyyyyyyyyy...'] },
+            {
+              x: 6, y: 8,
+              p: [
+                '......4443......',
+                '....44444333....',
+                '..444444433333..',
+                '4444444433333333',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '3332222222222111',
+                '.33222222222211.',
+                '...1111111111...',
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'crack', label: 'Crack', z: 15,
+      options: [
+        { n: 'None', w: 12 },
+        {
+          n: 'Crown', w: 22, ay: 'hy', x: 9, y: -4,
+          p: [
+            '....c....',
+            '...cb....',
+            '.c.cba.c.',
+            'cb.cba.cb',
+            'cbacbacba',
+            '0a00a00a0',
+          ],
+        },
+        { n: 'Pocket', w: 14, x: 17, y: 20, p: ['.00.', '0cb0', '0ba0', '0aa0', '.00.'] },
+        { n: 'Fissure', w: 14, ay: 'hy', x: 17, y: 2, p: ['0..', '.0.', '.0c', '0b.', '0..', '.0.', '..0'] },
+        {
+          n: 'Studs', w: 8, x: 7, y: 12,
+          p: [
+            '.cb...........',
+            '.ba...........',
+            '..............',
+            '..............',
+            '..............',
+            '............cb',
+            '............ba',
+            '..............',
+            '..............',
+            '..cb..........',
+            '..ba..........',
+          ],
+        },
+        { n: 'Seam', w: 10, x: 7, y: 22, p: ['cbbcbbcbbcbbcb', 'aabaabaabaabaa'] },
+      ],
+    },
+    {
+      id: 'growth', label: 'Growth', z: 20,
+      options: [
+        { n: 'None', w: 40 },
+        {
+          n: 'Moss cap', w: 12, ay: 'hy', x: 9, y: -1,
+          p: ['...NNNN...', '.NNNMNNNN.', 'NNMMNMMNNN', 'MNM.MM.MNM', 'M...M...M.'],
+        },
+        {
+          n: 'Lichen', w: 8, x: 7, y: 11,
+          p: [
+            '..............',
+            '..N...........',
+            '.NYN..........',
+            '..N.......Y...',
+            '..........NY..',
+            '..............',
+            '..............',
+            '..............',
+            'N.............',
+            'YN............',
+            'N..........N..',
+            '..........NYN.',
+            '...........N..',
+          ],
+        },
+        {
+          n: 'Blossoms', w: 8, ay: 'hy', x: 11, y: -5,
+          p: ['.P....', 'PYP...', '.PN.R.', '..NRYR', '..N.N.', '..NN..'],
+        },
+        {
+          n: 'Ivy', w: 10, ax: 'lx', x: -1, y: 13,
+          p: ['.NN', 'NMM', '..M', '.NM', 'NNM', '..M', '.NM', 'NNM', '..M', '..M', 'NNM', '.MM'],
+        },
+        {
+          n: 'Toadstools', w: 8, ax: 'lx', x: -4, y: 21,
+          p: ['.RRR.....', 'RWRRW.RR.', '..W..RWRR', '..W...W..', '..W...W..'],
+        },
+        {
+          n: 'Snowcap', w: 8, ay: 'hy', x: 9, y: -1,
+          p: ['...WWWW...', '.WWWWWWTW.', 'WWTWWWWWTW', 'T.W..WT..T'],
+        },
+      ],
+    },
+    {
+      id: 'eyes', label: 'Eyes', z: 30,
+      options: [
+        { n: 'Pebble', w: 22, x: 10, y: 15, p: ['W0....W0', '00....00'] },
+        {
+          n: 'Googly', w: 12, x: 8, y: 13,
+          p: ['.000....000.', '0WWW0..0WWW0', '0W0W0..0W0W0', '0WWW0..0WWW0', '.000....000.'],
+        },
+        { n: 'Sleepy', w: 14, x: 9, y: 15, p: ['0000..0000', '.00....00.'] },
+        { n: 'Content', w: 14, x: 9, y: 15, p: ['.00....00.', '0..0..0..0'] },
+        { n: 'Blushing', w: 12, x: 9, y: 15, p: ['.W0....W0.', '.00....00.', 'PP......PP'] },
+        { n: 'Glint', w: 10, x: 10, y: 15, p: ['cb....cb', 'ba....ba'] },
+        {
+          n: 'Cyclops', w: 8, x: 11, y: 13,
+          p: ['.0000.', '0WWWW0', '0WW0W0', '0W00W0', '0WWWW0', '.0000.'],
+        },
+        { n: 'Stern', w: 10, x: 9, y: 13, p: ['00......00', '.00....00.', '..W0..W0..', '..00..00..'] },
+        { n: 'Triplet', w: 6, x: 9, y: 15, p: ['W0..W0..W0', '00..00..00'] },
+        { n: 'Wink', w: 8, x: 10, y: 15, p: ['W0....0.', '00...0.0'] },
+      ],
+    },
+    {
+      id: 'mouth', label: 'Mouth', z: 30,
+      options: [
+        { n: 'None', w: 16 },
+        { n: 'Smile', w: 20, x: 12, y: 19, p: ['0..0', '.00.'] },
+        { n: 'Flat', w: 12, x: 12, y: 20, p: ['0000'] },
+        { n: 'Oh', w: 10, x: 12, y: 19, p: ['.00.', '0000', '.00.'] },
+        { n: 'Grin', w: 10, x: 11, y: 19, p: ['000000', '0WWWW0', '.0000.'] },
+        { n: 'Blep', w: 10, x: 12, y: 19, p: ['0000', '.PP.', '..P.'] },
+        { n: 'Wobble', w: 8, x: 11, y: 19, p: ['.0..0.', '0.00.0'] },
+        { n: 'Moss moustache', w: 6, x: 10, y: 19, p: ['.NNNNNN.', 'NMMNNMMN', 'M......M'] },
+      ],
+    },
+    {
+      id: 'held', label: 'Held', z: 35,
+      options: [
+        { n: 'None', w: 20 },
+        {
+          n: 'Empty hands', w: 14,
+          parts: [
+            { ax: 'lx', x: -3, y: 18, p: ['..3', '.33', '332', '.2.'] },
+            { ax: 'rx', x: 1, y: 18, p: ['2..', '22.', '211', '.1.'] },
+          ],
+        },
+        {
+          n: 'Key', w: 10,
+          parts: [
+            { ax: 'lx', x: -3, y: 18, p: ['..3', '.33', '332', '.2.'] },
+            { ax: 'rx', x: 2, y: 10, p: ['.YY.', 'Y..Y', 'Y..C', '.YC.', '.Y..', '.Y..', '.YY.', '.Y..', '.YC.', '.Y..'] },
+            { ax: 'rx', x: 1, y: 18, p: ['2..', '22.', '211', '.1.'] },
+          ],
+        },
+        {
+          n: 'Lantern', w: 10,
+          parts: [
+            { ax: 'lx', x: -3, y: 18, p: ['..3', '.33', '332', '.2.'] },
+            { ax: 'rx', x: 1, y: 21, p: ['..0..', '.BBB.', 'BYWYB', 'BYYYB', '.BBB.'] },
+            { ax: 'rx', x: 1, y: 18, p: ['2..', '22.', '211', '.1.'] },
+          ],
+        },
+        {
+          n: 'Pickaxe', w: 8,
+          parts: [
+            { ax: 'lx', x: -3, y: 18, p: ['..3', '.33', '332', '.2.'] },
+            { ax: 'rx', x: 0, y: 12, p: ['.TTTSS.', 'T..B..S', '...B...', '...B...', '...B...', '...B...', '...C...'] },
+            { ax: 'rx', x: 1, y: 18, p: ['2..', '22.', '211', '.1.'] },
+          ],
+        },
+        {
+          n: 'Balloon', w: 8,
+          parts: [
+            { ax: 'lx', x: -3, y: 18, p: ['..3', '.33', '332', '.2.'] },
+            { ax: 'rx', x: -2, y: 2, p: ['.RRR.', 'RWRRR', 'RRRRR', 'RRRRU', '.RRU.', '..U..'] },
+            { ax: 'rx', x: 0, y: 8, layer: 'fx', p: ['0.', '.0', '.0', '0.', '0.', '.0', '.0', '0.', '.0', '.0'] },
+            { ax: 'rx', x: 1, y: 18, p: ['2..', '22.', '211', '.1.'] },
+          ],
+        },
+        {
+          n: 'Flower', w: 10,
+          parts: [
+            { ax: 'lx', x: -3, y: 18, p: ['..3', '.33', '332', '.2.'] },
+            { ax: 'rx', x: 1, y: 12, p: ['.P.', 'PYP', '.P.', '.M.', '.M.', '.M.', '.M.'] },
+            { ax: 'rx', x: 1, y: 18, p: ['2..', '22.', '211', '.1.'] },
+          ],
+        },
+        {
+          n: 'Mug', w: 8,
+          parts: [
+            { ax: 'lx', x: -3, y: 18, p: ['..3', '.33', '332', '.2.'] },
+            { ax: 'rx', x: 1, y: 18, p: ['2..', '22.', '211', '.1.'] },
+            { ax: 'rx', x: 2, y: 17, p: ['WWW.', 'WWWT', 'RRRT', 'WWW.'] },
+            { ax: 'rx', x: 2, y: 13, layer: 'fx', p: ['.W.', 'W..', '.W.', '..W'] },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'headwear', label: 'Headwear', z: 40,
+      options: [
+        { n: 'None', w: 34 },
+        {
+          n: 'Beanie', w: 10, ay: 'hy', x: 8, y: -5,
+          p: ['.....WW.....', '...RRRRRR...', '..RRRRRRRU..', '.RRRRRRRRRU.', 'URURURURURUR', 'RURURURURURU'],
+        },
+        {
+          n: 'Nest', w: 8, ay: 'hy', x: 8, y: -3,
+          p: ['....WW.TW...', '...WWWTWWT..', '.CBWWWWWWBC.', 'CBCBCBCBCBCB', '.BCBCBCBCBC.'],
+        },
+        {
+          n: 'Sprout', w: 10, ay: 'hy', x: 10, y: -5,
+          p: ['NN...NN', 'NMN.NMM', '.NNMNM.', '...M...', '...M...', '..MMM..'],
+        },
+        {
+          n: 'Candle', w: 6,
+          parts: [
+            { ay: 'hy', x: 12, y: -4, p: ['.0.', 'WWT', 'WWT', 'WWT', 'WWT'] },
+            { ay: 'hy', x: 12, y: -7, layer: 'fx', p: ['.O.', 'OYO', 'OYO'] },
+          ],
+        },
+        {
+          n: 'Leaf', w: 8, ay: 'hy', x: 8, y: -4,
+          p: ['...NNNNN...', '.NNNNNNNNM.', 'NNNNNMNNNMM', '..MM.M.MM..', '.....M.....'],
+        },
+        {
+          n: 'Frog', w: 6, ay: 'hy', x: 10, y: -5,
+          p: ['.NN..NN.', 'NW0NNW0N', 'MNNNNNNM', 'MN0000NM', 'MMMMMMMM', '.M.MM.M.'],
+        },
+        {
+          n: 'Straw hat', w: 8, ay: 'hy', x: 7, y: -4,
+          p: ['...YYYYYYY....', '...RRRRRRR....', 'YYYYYYYYYYYYYC', '.CCCCCCCCCCCC.'],
+        },
+      ],
+    },
+  ],
+  clashes: [
+    { if: ['crack', ['Crown']], set: ['headwear', 'None'] },
+    { if: ['crack', ['Crown']], set: ['growth', 'None'], from: ['Moss cap', 'Snowcap', 'Blossoms'] },
+    { if: ['headwear', '*'], set: ['growth', 'None'], from: ['Blossoms', 'Snowcap'] },
+    { if: ['growth', ['Toadstools']], set: ['held', 'None'], from: ['Lantern'] },
+  ],
+};
+
+</script>
+<script>
+// Direction B: Divers
+// Small deep-sea walkers in oversized brass helmets; you only meet the
+// occupant through the porthole.
+// Grid 32x32. Light from the top left.
+// Chars: '.' transparent, '0' outline, 1-4 metal ramp, r-t suit ramp (dark..light),
+// a-c skin ramp, x-z water ramp (base, mid, light), capitals fixed.
+// The porthole is always the same 8x8 window at (12,9); occupants fill it.
+const DIVER_LOWER = [
+  // shared lower half of the round helmets, rows y9..y20 (x=6)
+  '33333334....42222211',
+  '3333334......4222211',
+  '300334........422001',
+  '300324........322001',
+  '332223........322111',
+  '322223........321111',
+  '3222223......3221111',
+  '.2222223....3222111.',
+  '..2222223333211111..',
+  '34333333333333332221',
+  '33033330333302222021',
+  '.222222222222111111.',
+];
+const DIVER_ARMS_LEGS = {
+  // rows y26..y30 shared by Standard and Plated suits (x=8)
+  lower: [
+    '32.tsssssssrr.21',
+    '...tssr..tssr...',
+    '...tssr..tssr...',
+    '..33322..33322..',
+    '..22211..22211..',
+  ],
+};
+const GLARE = { x: 13, y: 10, layer: 'fx', p: ['WW', 'W.'] };
+
+DIRECTIONS.divers = {
+  name: 'Divers',
+  size: 32,
+  idea:
+    'Small deep-sea walkers in oversized brass helmets, each one a different stranger behind the porthole: a sleepy diver, a goldfish, a skull, two lights in the dark. The helmet is the silhouette, the porthole is the reveal, and what they carry up from the bottom is the story.',
+  note: 'metal (5), suit (4), skin (3) and water (3) are swappable ramps; every helmet shares one porthole so any occupant fits any helmet.',
+  fixed: {
+    0: '#070a14',
+    W: '#f4f8ff',
+    L: '#fff3b8',
+    Y: '#ffc94a',
+    O: '#f2862a',
+    G: '#3f8f5a',
+    N: '#7ccf7a',
+    P: '#f07a9a',
+    Q: '#b8466e',
+    V: '#b58cf0',
+    R: '#d8402f',
+    D: '#d0b688', // sand (= canvas light)
+    F: '#a88d62', // sand dark (= canvas mid)
+    E: '#c4bca8', // bone shade
+  },
+  slots: [
+    {
+      id: 'water', label: 'Water', ramp: 'xyz',
+      options: [
+        { n: 'Abyss', w: 34, c: ['#0f1b33', '#1a2e50', '#2c4a78'] },
+        { n: 'Lagoon', w: 33, c: ['#0f3f4a', '#176069', '#2b8a8a'] },
+        { n: 'Violet deep', w: 33, c: ['#22193d', '#33285c', '#4f3f86'] },
+      ],
+    },
+    {
+      id: 'scene', label: 'Scene', layer: 'bg', z: 0,
+      options: [
+        { n: 'Open water', w: 20, fill: 'x' },
+        {
+          n: 'Bubbles', w: 16, fill: 'x', tile: [0, 0, 32, 32],
+          p: [
+            '..........y.....',
+            '.........y.y....',
+            '..........y.....',
+            '................',
+            '...z............',
+            '................',
+            '..............z.',
+            '................',
+            '.....y..........',
+            '....y.y.........',
+            '.....y......y...',
+            '................',
+            '................',
+            '.z..............',
+            '................',
+            '........z.......',
+          ],
+        },
+        {
+          n: 'Kelp', w: 16, fill: 'x',
+          parts: [
+            {
+              x: 0, y: 4,
+              p: [
+                '.y...', '.yy..', '..y..', '..yy.', '...y.', '..yy.', '..y..', '.yy..', '.y...', '.yy..',
+                '..y..', '..yy.', '...y.', '..yy.', '..y..', '.yy..', '.y.y.', '.yyy.', '..y..', '.yy..',
+                '.y...', '.yy..', '..yy.', '...y.', '..yy.', '..yy.', '.yyy.', 'yyyy.',
+              ],
+            },
+            {
+              x: 27, y: 9,
+              p: [
+                '...y.', '..yy.', '..y..', '.yy..', '.y...', '.yy..', '..y..', '..yy.', '...y.', '..yy.',
+                '..y..', '.yy..', '.y...', '.yy..', '..y..', '..yy.', '..yy.', '.yyy.', '.yyyy', 'yyyyy',
+                'yyyyy', 'yyyyy', 'yyyyy',
+              ],
+            },
+          ],
+        },
+        {
+          n: 'Light rays', w: 14, fill: 'x', tile: [0, 0, 32, 32],
+          p: ['yyy.....', '.yyy....', '..yyy...', '...yyy..', '....yyy.', '.....yyy', 'y.....yy', 'yy.....y'],
+        },
+        {
+          n: 'Seafloor', w: 18, fill: 'x',
+          parts: [
+            { rect: [0, 28, 32, 4, 'F'] },
+            { x: 0, y: 27, p: ['FFF......FFFF..........FFF.....F', 'DDFF..FFFDDDDFF.....FFFDDFF..FFD'] },
+            { x: 0, y: 29, p: ['..D....F.......D.....F......D...', '......D.....F......D.....F.....D'] },
+          ],
+        },
+        {
+          n: 'Plankton', w: 16, fill: 'x', tile: [0, 0, 32, 32],
+          p: ['z.......', '........', '.....y..', '........', '..y.....', '.......z', '........', '...y....'],
+        },
+      ],
+    },
+    {
+      id: 'metal', label: 'Helmet metal', ramp: '1234',
+      options: [
+        { n: 'Brass', w: 30, c: ['#5e4219', '#9a6d26', '#d3a345', '#f7de8e'] },
+        { n: 'Copper', w: 22, c: ['#5e2a1d', '#9e4e31', '#d47c4f', '#f4b88e'] },
+        { n: 'Steel', w: 20, c: ['#38424f', '#5f6d7c', '#93a1ae', '#d4dde4'] },
+        { n: 'Verdigris', w: 16, c: ['#27504a', '#3d7f74', '#66ae9b', '#abdecb'] },
+        { n: 'Red enamel', w: 12, c: ['#5b1a22', '#9b2a34', '#d1474c', '#f39184'] },
+      ],
+    },
+    {
+      id: 'suitcolour', label: 'Suit colour', ramp: 'rst',
+      options: [
+        { n: 'Canvas', w: 30, c: ['#7a6648', '#a88d62', '#d0b688'] },
+        { n: 'Navy rubber', w: 26, c: ['#22304f', '#34476e', '#506896'] },
+        { n: 'Signal orange', w: 22, c: ['#a8471c', '#e06d2a', '#f59d58'] },
+        { n: 'Olive', w: 22, c: ['#454f2a', '#66733b', '#8d9a57'] },
+      ],
+    },
+    {
+      id: 'skin', label: 'Skin', ramp: 'abc',
+      options: [
+        { n: 'Fair', w: 34, c: ['#c98d72', '#e8b394', '#f8d6bd'] },
+        { n: 'Tan', w: 33, c: ['#9c6440', '#c48a5e', '#e2b083'] },
+        { n: 'Deep', w: 33, c: ['#5a3424', '#7d4b33', '#a4694a'] },
+      ],
+    },
+    {
+      id: 'tanks', label: 'Tanks', z: 5,
+      options: [
+        { n: 'None', w: 30 },
+        {
+          n: 'Twin yellow', w: 26,
+          parts: [
+            { x: 2, y: 14, p: ['..0.', '.YY.', 'YLYO', 'YYYO', '0000', 'YYYO', 'YYYO', 'YYOR', '.OR.'] },
+            { x: 26, y: 14, p: ['.0..', '.YY.', 'YLYO', 'YYYO', '0000', 'YYYO', 'YYYO', 'YYOR', '.OR.'] },
+          ],
+        },
+        {
+          n: 'Single', w: 20,
+          parts: [{ x: 1, y: 10, p: ['..0..', '.ttt.', 'tttss', 'tttss', 'ttsss', 'tssss', 'tsssr', 'tsssr', 'tsssr', 'tssrr', 'tssrr', 'ssrrr', '.rrr.'] }],
+        },
+        {
+          n: 'Coral-grown', w: 12,
+          parts: [
+            { x: 2, y: 13, p: ['P...', 'PP0.', '.PQ.', 'YLPO', 'YYYO', '0000', 'YYYO', 'YYYO', 'YYOR', '.OR.'] },
+            { x: 26, y: 11, p: ['..P.', '.PQ.', '.PP.', 'PQ0.', '.YQ.', 'YLYO', 'YYYO', '0000', 'YYYO', 'YYYO', 'YYOR', '.OR.'] },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'suit', label: 'Suit', z: 10,
+      options: [
+        {
+          n: 'Standard', w: 44,
+          parts: [
+            { layer: 'bg', z: 1, rect: [9, 31, 14, 1, 'y'] },
+            {
+              x: 8, y: 20,
+              p: [
+                '..tttsssssssrr..',
+                '.ttttssssssssrr.',
+                'tt.ttsssssssr.sr',
+                'ts.tssssssssr.sr',
+                'ts.3333443322.sr',
+                'ts.tssssssssr.sr',
+                ...DIVER_ARMS_LEGS.lower,
+              ],
+            },
+          ],
+        },
+        {
+          n: 'Plated', w: 28,
+          parts: [
+            { layer: 'bg', z: 1, rect: [9, 31, 14, 1, 'y'] },
+            {
+              x: 8, y: 20,
+              p: [
+                '..tttsssssssrr..',
+                '.ttttssssssssrr.',
+                'tt.4333333332.sr',
+                'ts.3043333402.sr',
+                'ts.3333333322.sr',
+                'ts.2222222211.sr',
+                ...DIVER_ARMS_LEGS.lower,
+              ],
+            },
+          ],
+        },
+        {
+          n: 'Longcoat', w: 28,
+          parts: [
+            { layer: 'bg', z: 1, rect: [9, 31, 14, 1, 'y'] },
+            {
+              x: 8, y: 20,
+              p: [
+                '..tttsssssssrr..',
+                '.ttttssssssssrr.',
+                'tt.ttsss4sssr.sr',
+                'ts.tssssssssr.sr',
+                'ts.tsss4sssrr.sr',
+                'ts.tssssssssr.sr',
+                '32.tssssssssr.21',
+                '...tssssssssr...',
+                '...tsssr.tssr...',
+                '..33322..33322..',
+                '..22211..22211..',
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'occupant', label: 'Occupant', z: 20,
+      options: [
+        { n: 'Diver', w: 16, x: 12, y: 9, p: ['xx0000xx', 'x000000x', '0cccccb0', 'cc0cc0bb', 'cPccccPb', 'bccc00bb', 'xbbbbbax', 'xxbaaaxx'] },
+        { n: 'Bearded diver', w: 10, x: 12, y: 9, p: ['xx0000xx', 'x000000x', '0cccccb0', 'cc0cc0bb', 'cccccccb', '0c0000b0', 'x000000x', 'xx0000xx'] },
+        { n: 'Whistler', w: 10, x: 12, y: 9, p: ['xx0000xx', 'x00cc00x', '0c0cc0b0', 'ccWccWbb', 'cc0cc0bb', 'bccc0cbb', 'xbbbbbax', 'xxbaaaxx'] },
+        { n: 'Dozing diver', w: 10, x: 12, y: 9, p: ['xx0000xx', 'x000000x', '0cccccb0', 'cccccccb', 'c00cc00b', 'cPccccPb', 'xbbb0bax', 'xxbaaaxx'] },
+        { n: 'Goldfish', w: 12, x: 12, y: 9, p: ['xxOOOOxx', 'xOYOOOOx', 'OYOOOOOO', 'OW0OOW0O', 'OOOOOOOO', 'OOOPPOOO', 'xOOPPOOx', 'xxOOOOxx'] },
+        { n: 'Octopus', w: 10, x: 12, y: 9, p: ['xxPPPPxx', 'xPWPPPPx', 'PWPPPPPQ', 'PW0PPW0Q', 'PPPPPPPQ', 'PQPPQPPQ', 'xPxPPxPx', 'xPxPxxPx'] },
+        { n: 'Skull', w: 8, x: 12, y: 9, p: ['xxWWWWxx', 'xWWWWWWx', 'WWWWWWWE', 'W00WW00E', 'W00WW00E', 'WWW00WWE', 'xEWWWWEx', 'xxWEWExx'] },
+        { n: 'Nobody home', w: 8, x: 12, y: 9, p: ['00000000', '00000000', '00000000', '0LL00LL0', '0YY00YY0', '00000000', '00000000', '00000000'] },
+        { n: 'Frog', w: 8, x: 12, y: 9, p: ['xxNxxNxx', 'xNW0NW0x', 'GNNNNNNG', 'GNNNNNNG', 'G0NNNN0G', 'GG0000GG', 'xGGGGGGx', 'xxGGGGxx'] },
+        { n: 'Jelly', w: 6, x: 12, y: 9, p: ['xxVVVVxx', 'xVWVVVVx', 'VWVVVVVV', 'VVVVVVVV', 'xVxVVxVx', 'xVxVxxVx', 'xxVxxVxx', 'xxVxxxxx'] },
+        { n: 'Starfield', w: 4, x: 12, y: 9, p: ['000W0000', '0V000000', '00000L00', '0W00V000', '000VVV00', '0000V0W0', '0L000000', '0000W000'] },
+      ],
+    },
+    {
+      id: 'helmet', label: 'Helmet', z: 30,
+      options: [
+        {
+          n: 'Classic', w: 34, a: { hy: 3 },
+          parts: [
+            {
+              x: 6, y: 3,
+              p: [
+                '......33332222......',
+                '....334433322222....',
+                '...33444333222221...',
+                '..3344433322222211..',
+                '.334433322222222211.',
+                '.333332244442222211.',
+                ...DIVER_LOWER,
+              ],
+            },
+            GLARE,
+          ],
+        },
+        {
+          n: 'Bell', w: 22, a: { hy: 1 },
+          parts: [
+            {
+              x: 6, y: 1,
+              p: [
+                '........3322........',
+                '.......334322.......',
+                '......33443222......',
+                '.....3344332222.....',
+                '....334443322222....',
+                '...33444333222221...',
+                '..3344333222222211..',
+                '.333332244442222211.',
+                ...DIVER_LOWER,
+              ],
+            },
+            GLARE,
+          ],
+        },
+        {
+          n: 'Riveted box', w: 22, a: { hy: 4 },
+          parts: [
+            {
+              x: 6, y: 4,
+              p: [
+                '.444443333333333221.',
+                '34303333033022220221',
+                '33333333333222222211',
+                '33333332222222222211',
+                '33333322444422222211',
+                '33333334....42222211',
+                '3333334......4222211',
+                '303334........422201',
+                '333324........322211',
+                '332223........322111',
+                '302223........322101',
+                '3222223......3221111',
+                '32222223....32222111',
+                '22222222333322211111',
+                '34333333333333332221',
+                '33033330333302222021',
+                '.222222222222111111.',
+              ],
+            },
+            GLARE,
+          ],
+        },
+        {
+          n: 'Glass bubble', w: 14, a: { hy: 2 },
+          parts: [
+            {
+              x: 6, y: 2,
+              p: [
+                '......zzzzzzzz......',
+                '....zzxxxxxxxxzz....',
+                '...zxWWxxxxxxxxxz...',
+                '..zxWWxxxxxxxxxxxz..',
+                '.zxWWxxxxxxxxxxxxxz.',
+                '.zxWxxxxxxxxxxxxxxz.',
+                'zxWxxxxxxxxxxxxxxxxz',
+                'zxWxxx........xxxxxz',
+                'zxxxxx........xxxxxz',
+                'zxxxxx........xxxxxz',
+                'zxxxxx........xxxxxz',
+                'zxxxxx........xxxxxz',
+                'zxxxxx........xxxxWz',
+                '.zxxxx........xxxWz.',
+                '.zxxxx........xxxxz.',
+                '..zzzzzxxxxxxzzzzz..',
+                '..2222223333211111..',
+                '34333333333333332221',
+                '33033330333302222021',
+                '.222222222222111111.',
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'crest', label: 'Crest', z: 35,
+      options: [
+        { n: 'None', w: 30 },
+        { n: 'Lamp', w: 14, ay: 'hy', x: 14, y: -4, p: ['.LL.', 'LWWL', 'LYYL', '2332'] },
+        { n: 'Valve wheel', w: 14, ay: 'hy', x: 13, y: -5, p: ['.4433.', '4.33.2', '433332', '3.32.2', '.3222.', '..32..'] },
+        { n: 'Fin', w: 10, ay: 'hy', x: 15, y: -4, p: ['4...', '43..', '433.', '4332'] },
+        { n: 'Starfish', w: 10, ay: 'hy', x: 8, y: 2, p: ['..P..', 'QPPPQ', '.PPP.', 'P...Q'] },
+        { n: 'Barnacles', w: 10, ay: 'hy', x: 8, y: 1, p: ['.W.....E..', 'WEW...WEW.', '........W.'] },
+        { n: 'Crab', w: 8, ay: 'hy', x: 12, y: -4, p: ['RR.....RR', 'R.R0.0R.R', '.RRRRRRR.', 'R.RRRRR.R', '.R.R.R.R.'] },
+      ],
+    },
+    {
+      id: 'held', label: 'Carrying', z: 40,
+      options: [
+        { n: 'None', w: 24 },
+        { n: 'Lantern', w: 14, x: 21, y: 27, p: ['..0..', '.333.', '3LWL2', '3LYL2', '.222.'] },
+        { n: 'Old key', w: 12, x: 22, y: 15, p: ['.YY.', 'Y..O', 'Y..O', '.OO.', '.Y..', '.Y..', '.YO.', '.Y..', '.YO.', '.Y..', '.Y..'] },
+        { n: 'Jar of light', w: 12, x: 22, y: 24, p: ['.EEE.', 'WzzzW', 'WzLzW', 'WLYzW', '.WWW.'] },
+        { n: 'Harpoon', w: 10, x: 23, y: 6, p: ['.4.', '434', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.', '.F.'] },
+        { n: 'Pearl', w: 10, x: 23, y: 23, p: ['.WW.', 'WWWE', 'WWEE', '.EE.'] },
+        { n: 'Wrench', w: 10, x: 22, y: 18, p: ['3.3', '333', '.3.', '.3.', '.3.', '.3.', '.2.', '.2.'] },
+      ],
+    },
+    {
+      id: 'buddy', label: 'Companion', z: 45,
+      options: [
+        { n: 'None', w: 46 },
+        { n: 'Fish', w: 14, x: 1, y: 5, p: ['.OOO.O', 'O0OOOO', '.OOO.O'] },
+        { n: 'Jelly', w: 10, x: 1, y: 2, p: ['.VVV.', 'VWVVV', 'VVVVV', 'V.V.V', '.V.V.', 'V...V'] },
+        { n: 'Bubbles', w: 18, layer: 'fx', x: 4, y: 0, p: ['.z...', 'z.z..', '.z...', '.....', '...W.', '.....', '..z..', '.z.z.', '..z..'] },
+        { n: 'Crab', w: 12, x: 1, y: 27, p: ['RR...RR', 'R.0.0.R', '.RRRRR.', 'R.R.R.R'] },
+      ],
+    },
+  ],
+  clashes: [
+    { if: ['helmet', ['Glass bubble']], set: ['crest', 'None'], from: ['Starfish', 'Barnacles'] },
+    { if: ['held', ['Harpoon']], set: ['tanks', 'None'], from: ['Coral-grown', 'Twin yellow'] },
+  ],
+};
+
+</script>
+<script>
+// Direction C: Mothkin
+// Night-flying moth folk, shown as a bust with their wings open behind them.
+// Grid 24x24. Light from the top left.
+// Chars: '.' transparent, '0' outline, a-c fur ramp (dark..light),
+// 1-3 wing ramp (dark..light), x-y night ramp (base, pattern), capitals fixed.
+// Wings and wing marks are stored as mirrored left halves (mx: 1).
+// Wing marks use clip: 1, so they only land on pixels a wing already covers.
+const MOTH_HAND = { x: 16, y: 19, p: ['bb', 'ba'] };
+
+DIRECTIONS.mothkin = {
+  name: 'Mothkin',
+  size: 24,
+  idea:
+    'Night-flying moth folk drawn as a bust, wings open behind them like a cloak, big glossy eyes and a fuzzy collar. Wing shape, wing colour and wing markings mix freely, so most of the variety lives in the silhouette behind the face; one of the markings is a pair of keyholes.',
+  note: 'fur (6), wing (7) and night (5) are swappable ramps; wings and markings are stored as mirrored halves, markings are clipped to the wing.',
+  fixed: {
+    0: '#1d1630',
+    W: '#fbf7ef',
+    L: '#fff2a8',
+    Y: '#ffc44d',
+    O: '#ef8530',
+    R: '#d8423a',
+    G: '#3f8a46',
+    N: '#8ccf5a',
+    B: '#6a4a32',
+    P: '#ff8fb0',
+    T: '#3fd0c9',
+    U: '#1f7f86',
+  },
+  slots: [
+    {
+      id: 'night', label: 'Sky', ramp: 'xy',
+      options: [
+        { n: 'Midnight', w: 26, c: ['#151c3b', '#24315e'] },
+        { n: 'Plum', w: 22, c: ['#2a1838', '#43275a'] },
+        { n: 'Forest', w: 20, c: ['#10261f', '#1e3f31'] },
+        { n: 'Dawn', w: 16, c: ['#ecd1c0', '#dbb5a4'] },
+        { n: 'Mist', w: 16, c: ['#c9d3dc', '#b0bdca'] },
+      ],
+    },
+    {
+      id: 'scene', label: 'Scene', layer: 'bg', z: 0,
+      options: [
+        { n: 'Plain', w: 22, fill: 'x' },
+        {
+          n: 'Stars', w: 20, fill: 'x', tile: [0, 0, 24, 24],
+          p: ['........', '.y......', '.....L..', '........', '..y.....', '......y.', '........', '...y....'],
+        },
+        {
+          n: 'Moon', w: 16, fill: 'x', x: 15, y: 1,
+          p: ['..LLLL..', '.LLLLLy.', 'LLLLLLLy', 'LLLLLLyy', 'LLLLLLyy', 'LLLLLyyy', '.LLLyyy.', '..yyyy..'],
+        },
+        {
+          n: 'Lamp glow', w: 14, fill: 'x', x: 2, y: 0,
+          p: [
+            '......yyyyyyyy......',
+            '....yy........yy....',
+            '...y............y...',
+            '..y..............y..',
+            '.y................y.',
+            '.y................y.',
+            'y..................y',
+            'y..................y',
+            'y..................y',
+            'y..................y',
+            'y..................y',
+            '.y................y.',
+            '.y................y.',
+            '..y..............y..',
+            '...y............y...',
+            '....yy........yy....',
+            '......yyyyyyyy......',
+          ],
+        },
+        {
+          n: 'Fireflies', w: 14, fill: 'x',
+          p: ['.....................L..', '..Y.....................', '........................', '.....................Y..', 'L.......................', '........................', '......................L.', '.Y......................'],
+          x: 0, y: 2,
+        },
+        {
+          n: 'Leaves', w: 14, fill: 'x',
+          parts: [
+            { x: 0, y: 0, p: ['yyyy..', 'yyy.y.', 'yy..yy', 'y.yy..', '.yy...', 'y.....'] },
+            { x: 18, y: 18, p: ['.....y', '...yy.', '..yy.y', 'yy..yy', '.y.yyy', '..yyyy'] },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'fur', label: 'Fur', ramp: 'abc',
+      options: [
+        { n: 'Cream', w: 22, c: ['#b39a78', '#dcc6a0', '#f6ebd3'] },
+        { n: 'Ash', w: 18, c: ['#6c6776', '#9893a1', '#cdc8d3'] },
+        { n: 'Rust', w: 16, c: ['#8a4a2a', '#c27242', '#eaa76e'] },
+        { n: 'Rose', w: 14, c: ['#a0526a', '#d27f95', '#f4b8c6'] },
+        { n: 'Mint', w: 14, c: ['#4f8a78', '#7cbaa3', '#bde8d5'] },
+        { n: 'Charcoal', w: 16, c: ['#3a3644', '#5a5563', '#827d8c'] },
+      ],
+    },
+    {
+      id: 'wingcolour', label: 'Wing colour', ramp: '123',
+      options: [
+        { n: 'Luna', w: 14, c: ['#4f8a5e', '#8fcf8a', '#d2f3b9'] },
+        { n: 'Sunset', w: 16, c: ['#a3402f', '#e07a3c', '#f8c46c'] },
+        { n: 'Dusk', w: 16, c: ['#4b3a7a', '#7a62b8', '#b9a3ea'] },
+        { n: 'Sky', w: 14, c: ['#2f6a9a', '#5aa0d0', '#a8dcf2'] },
+        { n: 'Bark', w: 16, c: ['#5a4636', '#8a6e52', '#c0a37f'] },
+        { n: 'Rose', w: 12, c: ['#8e2f52', '#d0567e', '#f3a1bd'] },
+        { n: 'Ivory', w: 12, c: ['#9f9b8a', '#d6d2bd', '#faf7ea'] },
+      ],
+    },
+    {
+      id: 'wings', label: 'Wings', z: 5,
+      options: [
+        {
+          n: 'Broad', w: 40, x: 0, y: 3, mx: 1,
+          p: [
+            '13..........',
+            '1233........',
+            '122233......',
+            '12222333....',
+            '1222222333..',
+            '122222222233',
+            '122222222222',
+            '112222222222',
+            '.11122222222',
+            '..1111111122',
+            '.12233222222',
+            '122332222222',
+            '122222222222',
+            '122222222222',
+            '.12222222222',
+            '.11222222222',
+            '..112222222.',
+            '...1111111..',
+          ],
+        },
+        {
+          n: 'Swept', w: 30, x: 0, y: 6, mx: 1,
+          p: [
+            '.....1133333',
+            '...113322222',
+            '.11332222222',
+            '133222222222',
+            '122222222222',
+            '.11122222222',
+            '....11122222',
+            '......112222',
+            '.....1222222',
+            '.....1222222',
+            '......122222',
+            '.......11111',
+          ],
+        },
+        {
+          n: 'Tailed', w: 30, x: 0, y: 3, mx: 1,
+          p: [
+            '............',
+            '..133.......',
+            '.12233......',
+            '1222233.....',
+            '12222233....',
+            '122222233...',
+            '122222222333',
+            '122222222222',
+            '.12222222222',
+            '..1111222222',
+            '...122222222',
+            '...122222222',
+            '...12222222.',
+            '....1222222.',
+            '....122222..',
+            '....12222...',
+            '....1222....',
+            '....122.....',
+            '....122.....',
+            '....12......',
+            '.....1......',
+          ],
+        },
+      ],
+    },
+    {
+      id: 'marks', label: 'Wing marks', z: 6,
+      options: [
+        { n: 'None', w: 24 },
+        {
+          n: 'Eyespots', w: 18, x: 0, y: 6, mx: 1, clip: 1,
+          p: ['............', '..333.......', '.3001.......', '.3W01.......', '..111.......', '............', '............', '............', '...333......', '..3W01......', '..3001......', '...111......'],
+        },
+        {
+          n: 'Keyholes', w: 12, x: 0, y: 6, mx: 1, clip: 1,
+          p: ['..33........', '.3003.......', '.3003.......', '..00........', '.3003.......', '.3333.......', '............', '............', '............', '...33.......', '..3003......', '...33.......'],
+        },
+        {
+          n: 'Bands', w: 16, x: 0, y: 3, mx: 1, clip: 1,
+          p: ['............', '............', '............', '............', '............', '333333333333', '111111111111', '............', '............', '............', '............', '111111111111', '333333333333', '............', '............', '111111111111'],
+        },
+        {
+          n: 'Speckles', w: 16, x: 0, y: 3, mx: 1, clip: 1,
+          p: ['............', '............', '..W.........', '....3.......', '.3.....W....', '...W........', '......3.....', '.3..........', '............', '............', '............', '..3.W.......', '.....3......', '..W.........', '....3.......'],
+        },
+        {
+          n: 'Veins', w: 14, x: 0, y: 3, mx: 1, clip: 1,
+          p: ['............', '.1..........', '..1.........', '..11........', '...1.1......', '.1..1.1.....', '..1..11.....', '...1...1....', '............', '............', '.1..........', '..11........', '....11......', '..1...1.....', '...1........', '....1.......'],
+        },
+        {
+          n: 'Ember edge', w: 10, x: 0, y: 3, mx: 1, clip: 1,
+          p: ['OY..........', 'OYY.........', 'OO.YY.......', 'O....YY.....', 'O......YY...', 'O........OO.', 'O...........', 'OO..........', '.OOO........', '............', '.O..........', 'O...........', 'O...........', 'O...........', '.O..........', '.OO.........', '..OOO.......', '...OOOOO....'],
+        },
+      ],
+    },
+    {
+      id: 'antennae', label: 'Antennae', z: 7, layer: 'fx',
+      options: [
+        { n: 'Feathered', w: 26, x: 0, y: 0, mx: 1, p: ['...cb.......', '..c.bc......', '...c.bc.....', '....c.bc....', '.......b....'] },
+        { n: 'Clubbed', w: 18, x: 0, y: 0, mx: 1, p: ['..cc........', '..cb........', '...b........', '....b.......', '.....b......', '......b.....'] },
+        { n: 'Curled', w: 16, x: 0, y: 0, mx: 1, p: ['..cbb.......', '.c..b.......', '.c.c........', '..cc.b......', '......b.....', '.......b....'] },
+        { n: 'Long', w: 14, x: 0, y: 0, mx: 1, p: ['b...........', '.b..........', '..b.........', '...b........', '....bb......', '......b.....'] },
+        { n: 'Plumes', w: 12, x: 0, y: 0, mx: 1, p: ['.cbcb.......', 'cbcbcb......', '.cbcbcb.....', '..c.bcbc....', '......bb....'] },
+        { n: 'Stubs', w: 10, x: 0, y: 2, mx: 1, p: ['......cc....', '.......b....', '.......b....'] },
+      ],
+    },
+    {
+      id: 'body', label: 'Body', z: 10,
+      options: [
+        {
+          n: 'Fluffy', w: 40,
+          parts: [
+            { x: 8, y: 16, p: ['cbbbbbba', 'bbbbbbaa', 'abbbbaaa', 'cbbbbbba', 'bbbbbbaa', 'abbbbaaa', 'cbbbbbba', 'bbbbbbaa'] },
+            { x: 7, y: 5, p: ['..c.ccb.b.', '.cccccbbb.', 'ccccbbbbbb', 'cccbbbbbba', 'ccbbbbbbba', 'cbbbbbbbaa', 'bbbbbbbbaa', '.abbbbbaa.'] },
+            { x: 3, y: 12, p: ['..c..cc.cc.cb..b..', '.ccccccccccccbbb..', 'cccccccccccccbbbb.', 'ccccccccccccbbbbba', '.cccccccccccbbbba.', '..cc.ccc.cbb.bb.a.'] },
+          ],
+        },
+        {
+          n: 'Sleek', w: 30,
+          parts: [
+            { x: 8, y: 15, p: ['cbbbbbba', ...['cbbbbbba', 'bbbbbbaa', 'abbbbaaa', 'cbbbbbba', 'bbbbbbaa', 'abbbbaaa', 'cbbbbbba', 'bbbbbbaa']] },
+            { x: 7, y: 5, p: ['...cccbb..', '.cccccbbb.', 'ccccbbbbbb', 'cccbbbbbba', 'ccbbbbbbba', 'cbbbbbbbaa', 'bbbbbbbbaa', '.abbbbbaa.'] },
+            { x: 6, y: 12, p: ['.cccccccbbb.', 'cccccccbbbba', '.c.cc.cb.ba.'] },
+          ],
+        },
+        {
+          n: 'Tufted', w: 30,
+          parts: [
+            { x: 8, y: 16, p: ['cbbbbbba', 'bbbbbbaa', 'abbbbaaa', 'cbbbbbba', 'bbbbbbaa', 'abbbbaaa', 'cbbbbbba', 'bbbbbbaa'] },
+            { x: 6, y: 3, p: ['c..........b', 'cc........bb', '.ccc.cc.bbb.', '..cccccbbb..', '.cccccbbbbb.', '.ccccbbbbbba', '.cccbbbbbbba', '.ccbbbbbbbba', '.cbbbbbbbbaa', '.bbbbbbbbbaa', '..abbbbbbaa.'] },
+            { x: 3, y: 12, p: ['..c..cc.cc.cb..b..', '.ccccccccccccbbb..', 'cccccccccccccbbbb.', 'ccccccccccccbbbbba', '.cccccccccccbbbba.', '..cc.ccc.cbb.bb.a.'] },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'outfit', label: 'Outfit', z: 12,
+      options: [
+        { n: 'None', w: 30 },
+        {
+          n: 'Scarf', w: 14,
+          parts: [
+            { x: 6, y: 15, p: ['RRWRRWRRWRRU', '.UUUUUUUUUU.'] },
+            { x: 14, y: 17, p: ['RW', 'WR', 'RW', 'UU'] },
+          ],
+        },
+        { n: 'Cloak', w: 14, x: 5, y: 16, p: ['.OBBBYYBBBBO..', 'OBBB.YY..BBBO.', 'BBB......BBBB.', 'BBO.......BBB.', 'BBO.......OBB.', 'BO.........BB.', 'BO.........OB.', 'BO.........OB.'] },
+        { n: 'Sweater', w: 7, x: 8, y: 16, p: ['TTTTTTTU', 'TWTWTWUU', 'TTTTTTUU', 'TTTTTUUU', 'TTTTTUUU', 'WTWTWTWU', 'TTTTTUUU', 'TTTTUUUU'] },
+        { n: 'Beads', w: 12, x: 8, y: 16, p: ['T......T', '.O....O.', '..YTTY..', '...OO...'] },
+        { n: 'Satchel', w: 10, parts: [{ x: 8, y: 16, p: ['......B.', '.....B..', '....B...', '...B....', '..B.....', '.B......'] }, { x: 5, y: 21, p: ['BBBB', 'BYBB', 'BBBB'] }] },
+        { n: 'Bow', w: 10, x: 9, y: 15, p: ['RR..RR', 'RRRRRR', 'RR..RR'] },
+      ],
+    },
+    {
+      id: 'eyes', label: 'Eyes', z: 20,
+      options: [
+        { n: 'Glossy', w: 26, x: 6, y: 8, p: ['.00......00.', '0W00....0W00', '0000....0000', '.00......00.'] },
+        { n: 'Amber', w: 16, x: 6, y: 8, p: ['.OO......OO.', 'OWYO....OWYO', 'OYYO....OYYO', '.OO......OO.'] },
+        { n: 'Teal', w: 14, x: 6, y: 8, p: ['.UU......UU.', 'UWTU....UWTU', 'UTTU....UTTU', '.UU......UU.'] },
+        { n: 'Sleepy', w: 14, x: 6, y: 8, p: ['.cc......cc.', 'cccc....cccc', '0000....0000', '.00......00.'] },
+        { n: 'Starry', w: 10, x: 6, y: 8, p: ['.00......00.', '0W00....00W0', '00L0....0L00', '.00......00.'] },
+        { n: 'Ringed', w: 10, x: 6, y: 8, p: ['.WW......WW.', 'W00W....W00W', 'W00W....W00W', '.WW......WW.'] },
+        { n: 'Rosy', w: 10, parts: [{ x: 6, y: 8, p: ['.00......00.', '0W00....0W00', '0000....0000', '.00......00.'] }, { x: 7, y: 12, p: ['P........P'] }] },
+      ],
+    },
+    {
+      id: 'mouth', label: 'Mouth', z: 21,
+      options: [
+        { n: 'None', w: 30 },
+        { n: 'Smile', w: 24, x: 10, y: 11, p: ['0..0', '.00.'] },
+        { n: 'Oh', w: 14, x: 11, y: 11, p: ['00', '00'] },
+        { n: 'Fangs', w: 10, x: 10, y: 11, p: ['0000', 'W..W'] },
+        { n: 'Grin', w: 12, x: 10, y: 11, p: ['0000', '.WW.'] },
+        { n: 'Proboscis', w: 10, x: 11, y: 11, p: ['0.', '0.', '.0'] },
+      ],
+    },
+    {
+      id: 'held', label: 'Held', z: 15,
+      options: [
+        { n: 'None', w: 30 },
+        { n: 'Lantern', w: 14, parts: [{ x: 16, y: 18, p: ['..0..', '.BBB.', 'BLYLB', 'BYLYB', '.BBB.'] }, { x: 16, y: 17, p: ['bb', 'ba'] }] },
+        { n: 'Candle', w: 10, parts: [{ x: 17, y: 15, p: ['W', 'W', 'W', 'W', 'W'] }, { x: 16, y: 12, layer: 'fx', p: ['.O.', 'OYO', '.Y.'] }, MOTH_HAND] },
+        { n: 'Teacup', w: 10, parts: [{ x: 16, y: 18, p: ['WWWW.', 'WTTWW', 'WWWW.', '.WW..'] }, { x: 16, y: 15, layer: 'fx', p: ['.W.', 'W..', '.W.'] }] },
+        { n: 'Key', w: 10, parts: [{ x: 17, y: 11, p: ['.YY.', 'Y..Y', '.YY.', '.Y..', '.YO.', '.Y..', '.YO.', '.Y..'] }, MOTH_HAND] },
+        { n: 'Leaf parasol', w: 8, parts: [{ x: 14, y: 2, p: ['...NNNN..', '.NNNNNNNN', 'NNNGNNNGN', 'N.G..G..N'] }, { x: 17, y: 6, p: ['G', 'G', 'G', 'G', 'G', 'G', 'G', 'G', 'G', 'G', 'G', 'G', 'G'] }, MOTH_HAND] },
+        { n: 'Berry', w: 8, parts: [{ x: 16, y: 16, p: ['.NG.', 'RRRR', 'RWRR', 'RRRR', '.RR.'] }] },
+      ],
+    },
+    {
+      id: 'hat', label: 'Hat', z: 25,
+      options: [
+        { n: 'None', w: 50 },
+        { n: 'Acorn cap', w: 12, x: 7, y: 2, p: ['....B.....', '..BBBBBB..', '.BOBOBOBB.', 'BBBBBBBBBB'] },
+        { n: 'Flower', w: 12, x: 13, y: 4, p: ['.P.', 'PYP', '.P.'] },
+        { n: 'Nightcap', w: 10, x: 6, y: 2, p: ['.....TTTU...', '...TTTTTTUU.', '..TTTTTTTTUW', '.WWWWWWWWWW.'] },
+        { n: 'Toadstool', w: 8, x: 7, y: 1, p: ['...RRRR...', '.RRWRRRWR.', 'RRRRRRRRRR', '...WWWW...'] },
+        { n: 'Sprig', w: 8, x: 9, y: 1, p: ['N...N', 'NN.NG', '.NGG.', '..G..', '..G..'] },
+      ],
+    },
+  ],
+  clashes: [
+    { if: ['hat', '*'], set: ['antennae', 'Stubs'], from: ['Plumes'] },
+    { if: ['held', ['Leaf parasol']], set: ['hat', 'None'], from: ['Nightcap', 'Toadstool'] },
+    { if: ['outfit', ['Cloak']], set: ['held', 'None'], from: ['Berry'] },
+  ],
+};
+
+</script>
+<script>
+(function () {
+  const params = new URLSearchParams(location.search);
+  const only = params.get('only');
+  if (only) document.body.classList.add('only');
+  if (params.get('view') === 'wall') document.body.classList.add('wallonly');
+  const order = ['geodes', 'divers', 'mothkin'].filter((k) => DIRECTIONS[k] && (!only || k === only));
+
+  // deterministic PRNG for the initial walls (mulberry32)
+  function mulberry(a) {
+    return function () {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return (t ^ (t >>> 14)) >>> 0;
+    };
+  }
+  const hex8 = (n) => n.toString(16).padStart(8, '0');
+  function seedFrom(rng) { let s = ''; for (let i = 0; i < 8; i++) s += hex8(rng()); return s; }
+  function randomSeed() {
+    const a = new Uint32Array(8); crypto.getRandomValues(a);
+    return Array.from(a, hex8).join('');
+  }
+
+  const main = document.getElementById('main');
+  order.forEach((key, di) => {
+    const D = Engine.prepare(DIRECTIONS[key]);
+    const sec = document.createElement('section');
+    const slotCount = D.slots.length;
+    const spriteCount = D.slots.filter((s) => !s.ramp).reduce((n, s) => n + s.options.length, 0);
+    const rampCount = D.slots.filter((s) => s.ramp).reduce((n, s) => n + s.options.length, 0);
+    sec.innerHTML = `
+      <div class="tag">Direction ${String.fromCharCode(65 + ['geodes','divers','mothkin'].indexOf(key))}</div>
+      <h2>${D.name}</h2>
+      <p class="idea">${D.idea}</p>
+      <div class="spec">grid ${D.size}×${D.size} · ${D._palette.length}-colour palette · ${slotCount} slots
+        (${D.slots.filter((s) => s.ramp).length} colour ramps) · ${spriteCount} sprite options · ${rampCount} ramp options<br>${D.note || ''}</div>
+      <div class="swatches">${D._palette.map((c) => `<i style="background:${c}" title="${c}"></i>`).join('')}</div>
+      <div class="hero"><canvas></canvas><div class="traits"></div></div>
+      <button>Roll more</button>
+      <div class="wall"></div>
+      ${D._warnings ? `<div class="warn">${D._warnings.join('\n')}</div>` : ''}`;
+    main.appendChild(sec);
+    const heroCanvas = sec.querySelector('.hero canvas');
+    const traitsEl = sec.querySelector('.traits');
+    const wall = sec.querySelector('.wall');
+    function showHero(seed) {
+      const t = Engine.draw(D, heroCanvas, seed);
+      traitsEl.innerHTML = '<table>' + t.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('') +
+        `</table><div class="seed">seed 0x${seed}</div>`;
+    }
+    function fillWall(seeds) {
+      wall.innerHTML = '';
+      seeds.forEach((s) => {
+        const c = document.createElement('canvas');
+        Engine.draw(D, c, s);
+        c.title = '0x' + s;
+        c.addEventListener('click', () => showHero(s));
+        wall.appendChild(c);
+      });
+      showHero(seeds[0]);
+    }
+    const count = only ? 48 : 36;
+    const rng = mulberry(0x5eed + di * 977);
+    fillWall(Array.from({ length: count }, () => seedFrom(rng)));
+    sec.querySelector('button').addEventListener('click', () =>
+      fillWall(Array.from({ length: count }, randomSeed)));
+  });
+})();
+</script>
+</body>
+</html>

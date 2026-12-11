@@ -1,0 +1,14 @@
+{
+  "name": "pq-miner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser ECDLP lock miner: Pollard rho with distinguished points and the negation map (JS, WASM, WebGPU).",
+  "scripts": {
+    "build:wasm": "node tools/build-wasm.js",
+    "gen:curves": "node tools/gen-curves.js",
+    "test": "node --test test/*.test.js",
+    "bench": "node bench/bench.js",
+    "serve": "node tools/serve.js"
+  }
+}

@@ -1,0 +1,31 @@
+{
+ "note": "Measured in the Claude desktop app browser pane (Chromium 156, WebGPU on Apple Metal, adapter 'apple metal-3') via bench/browser.html. Values transcribed from the page log. GPU numbers are per dispatch config; the CPU was heavily loaded by other processes (load average ~25 on 12 cores) during these runs, which affects setup/readback but not GPU compute.",
+ "machine": "Apple M6, 12 cores (2 Super + 4 Performance + 6 Efficiency), 24 GB",
+ "gpuCheck": "GPU vs WASM bit-identical (all DPs and all walk states after 300 steps, 2048 walks, 100+ cycle escapes each) at 40, 48, 64, 66, 96, 128, 160, 192 bits; 256 bits diverges in the escape path (engine limited to <= 192 bits)",
+ "gpuRates": [
+  {"bits": 64, "L": 2, "NT": 4096,  "M": 16, "steps": 64,  "opsPerSec": 126158761},
+  {"bits": 64, "L": 2, "NT": 16384, "M": 16, "steps": 32,  "opsPerSec": 237005710},
+  {"bits": 64, "L": 2, "NT": 16384, "M": 32, "steps": 16,  "opsPerSec": 220217337},
+  {"bits": 64, "L": 2, "NT": 65536, "M": 8,  "steps": 16,  "opsPerSec": 240416687},
+  {"bits": 64, "L": 2, "NT": 32768, "M": 16, "steps": 16,  "opsPerSec": 296721010},
+  {"bits": 64, "L": 2, "NT": 8192,  "M": 64, "steps": 16,  "opsPerSec": 214697278},
+  {"bits": 64, "L": 2, "NT": 32768, "M": 16, "steps": 64,  "opsPerSec": 539779110},
+  {"bits": 64, "L": 2, "NT": 16384, "M": 16, "steps": 128, "opsPerSec": 570102286},
+  {"bits": 48, "L": 2, "NT": 16384, "M": 16, "steps": 128, "opsPerSec": 514302865},
+  {"bits": 80, "L": 3, "NT": 16384, "M": 16, "steps": 64,  "opsPerSec": 265725060},
+  {"bits": 96, "L": 3, "NT": 16384, "M": 16, "steps": 64,  "opsPerSec": 247500236},
+  {"bits": 128, "L": 4, "NT": 16384, "M": 16, "steps": 32, "opsPerSec": 121778598},
+  {"bits": 160, "L": 5, "NT": 16384, "M": 16, "steps": 32, "opsPerSec": 95050432},
+  {"bits": 192, "L": 6, "NT": 16384, "M": 16, "steps": 16, "opsPerSec": 52704458}
+ ],
+ "gpuSolves": [
+  {"bits": 56, "gpuWalks": 131072, "dpBits": 6,  "seconds": 64.524, "ops": 448135168,   "opsOverExpected": 2.11, "correct": true, "comment": "dpBits too small: host-bound on DP handling"},
+  {"bits": 60, "gpuWalks": 131072, "dpBits": 14, "seconds": 9.768,  "ops": 2428895232,  "opsOverExpected": 2.88, "correct": true},
+  {"bits": 64, "gpuWalks": 131072, "dpBits": 14, "seconds": 12.806, "ops": 5841879040,  "opsOverExpected": 1.82, "correct": true},
+  {"bits": 64, "gpuWalks": 131072, "dpBits": 14, "seconds": 13.338, "ops": 6240600064,  "opsOverExpected": 1.94, "correct": true},
+  {"bits": 64, "gpuWalks": 131072, "dpBits": 14, "seconds": 11.559, "ops": 3631349760,  "opsOverExpected": 1.13, "correct": true},
+  {"bits": 66, "gpuWalks": 131072, "dpBits": 14, "seconds": 18.801, "ops": 5923536896,  "opsOverExpected": 1.0,  "correct": true},
+  {"bits": 68, "gpuWalks": 131072, "dpBits": 15, "seconds": 24.348, "ops": 5337120768,  "opsOverExpected": 0.45, "correct": true},
+  {"bits": 70, "gpuWalks": 131072, "dpBits": 15, "seconds": 94.184, "ops": 31524782080, "opsOverExpected": 1.46, "correct": true}
+ ]
+}

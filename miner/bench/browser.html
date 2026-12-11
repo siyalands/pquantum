@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>PQ miner benchmark</title>
+<style>body{font:14px ui-monospace,monospace;margin:20px;background:#fafafa}button{margin:4px}pre{white-space:pre-wrap}</style></head>
+<body>
+<h3>Lock miner benchmark (browser)</h3>
+<p>Uses throwaway test curves from testdata/curves.json. Open via <code>node tools/serve.js</code>.</p>
+<div>
+<button id="b-check">GPU vs WASM bit-identity check</button>
+<button id="b-rates">Ops/sec: WASM 1 thread, all threads, WebGPU</button>
+<button id="b-solve">Solve series</button>
+</div>
+<pre id="log"></pre>
+<script type="module" src="./browser.js"></script>
+</body></html>
