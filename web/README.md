@@ -25,6 +25,36 @@ and three small benchmark curves from the miner's test data.
 It also generates `public/llms.txt` and `public/llms-full.txt` (guidance for AI agents, `scripts/llms.mjs`) from the
 manifests and ABIs, checked against `docs/SPEC.md`; any mismatch stops the build.
 
+## Site mode (`VITE_SITE_MODE`)
+
+The build has two modes, chosen at build time (`src/siteMode.ts`, applied by the `pq-site-mode` plugin in
+`vite.config.ts`):
+
+- `soon`: the coming-soon page, `src/soon/` (static HTML, its CSS, the two fonts and an 8 kB script: the toy
+  demo, `ui.ts` and `share.ts`). Every route shows it; no React, wallet or chain code is built, and the first load
+  is those files only. The **Break a lock** button (`ui.ts`) loads `trial.ts` with a dynamic import on click:
+  pq-miner (its workers and wasm, own files only) solves one real 56-bit trial lock derived as in SPEC 5 from a
+  random value made in the browser (`MemoryStorage`: nothing stored, nothing sent; no RPC, no wallet), pauses while
+  the tab is hidden, re-verifies `k·G = P` with `verifyLock` before showing the result, and offers an X share
+  link (`x.com/intent/post`) built only from the measured bit size and time. `TRIAL_BITS` in `trial.ts` sets the
+  size (56: about 2.4 × 10^8 curve operations expected; ~1.5 s on 16 fast cores, a few seconds on a typical laptop). `public/llms.txt`, `public/llms-full.txt`, `public/abi/` and
+  `public/deployments/` are still generated and drift-checked by `npm run sync`, but are left out of `dist/`, and
+  `dist/robots.txt` drops the llms.txt lines. **Default for `npm run build` when the variable is unset**, so a
+  deployment with no settings shows this page.
+- `app`: the full site, exactly as before. **Default for `npm run dev`.**
+
+```sh
+npm run build                          # soon
+VITE_SITE_MODE=app npm run build       # full site
+VITE_SITE_MODE=soon npm run dev        # preview the soon page with hot reload
+```
+
+On the host, set `VITE_SITE_MODE=app` in the build environment to switch to the full site. Any other value stops
+the build. The CSP in `vercel.json` cannot vary by mode; the full site's policy is a superset of what the soon page
+needs (`'self'`, plus `'wasm-unsafe-eval'` and `worker-src 'self'` for the trial), and the soon page adds a
+stricter `<meta>` CSP of its own (no RPC origins in `connect-src`). The social card
+`public/og.png` (1200 x 630) is made by `node scripts/og-image.mjs` (not part of the build).
+
 ## Configuration
 
 - `VITE_DEFAULT_CHAIN_ID` (default `11155111`, Sepolia). A chain appears only if a manifest exists for it.

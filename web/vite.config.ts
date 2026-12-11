@@ -1,8 +1,10 @@
 /// <reference types="vitest/config" />
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { APP_ONLY_PUBLIC, ENTRY, resolveSiteMode, SOON_ROBOTS, type SiteMode } from './src/siteMode.ts';
 
 const minerDir = fileURLToPath(new URL('../miner', import.meta.url));
 const webDir = fileURLToPath(new URL('.', import.meta.url));
@@ -64,13 +66,45 @@ function cspMatchesRpc(mode: string): Plugin {
   };
 }
 
+/**
+ * VITE_SITE_MODE (src/siteMode.ts). In soon mode index.html is replaced by src/soon/index.html (a static page whose
+ * only script is the small animation in src/soon/main.ts, so none of the app's code is built or fetched), and the
+ * deployment files from public/ (llms.txt, llms-full.txt, abi/, deployments/) are removed from dist; robots.txt
+ * loses its llms.txt lines. sync.mjs still generates and checks them, so drift still stops the build.
+ */
+function siteMode(site: SiteMode): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'pq-site-mode',
+    configResolved(c) {
+      outDir = c.build.outDir;
+      if (c.command === 'build') c.logger.info(`site mode: ${site}`);
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        return site === 'soon' ? readFileSync(join(webDir, ENTRY.soon.html), 'utf8') : html;
+      },
+    },
+    closeBundle: {
+      order: 'post',
+      handler() {
+        if (site !== 'soon') return;
+        const dist = join(webDir, outDir);
+        for (const f of APP_ONLY_PUBLIC) rmSync(join(dist, f), { recursive: true, force: true });
+        writeFileSync(join(dist, 'robots.txt'), SOON_ROBOTS);
+      },
+    },
+  };
+}
+
 // pq-miner is linked from ../miner (package.json: "pq-miner": "file:../miner"). It is plain ESM that creates its
 // workers with `new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })` and fetches its wasm with
 // `new URL('../../wasm/pq_rho.wasm', import.meta.url)`. Vite rewrites both patterns in dev and in the build as long
 // as the package is NOT pre-bundled (pre-bundling moves the files and breaks the relative URLs) and workers are ES
 // modules. See README.md, "Miner integration".
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), preloadFonts(), cspMatchesRpc(mode)],
+export default defineConfig(({ command, mode }) => ({
+  plugins: [react(), preloadFonts(), cspMatchesRpc(mode), siteMode(resolveSiteMode(loadEnv(mode, webDir, 'VITE_').VITE_SITE_MODE, command))],
   base: './',
   optimizeDeps: { exclude: ['pq-miner'] },
   worker: { format: 'es' },

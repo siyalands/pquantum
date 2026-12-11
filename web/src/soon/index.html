@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
+    <title>PQuantum: an NFT collection you mine in your browser</title>
+    <meta name="description" content="Break a small elliptic-curve lock in your browser and mint the NFT. Proof of work on Ethereum. Soon." />
+    <meta name="theme-color" content="#0C0D0F" />
+    <link rel="canonical" href="https://pquantum.xyz/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PQuantum" />
+    <meta property="og:url" content="https://pquantum.xyz/" />
+    <meta property="og:title" content="PQuantum: an NFT collection you mine in your browser" />
+    <meta property="og:description" content="Break a small elliptic-curve lock in your browser and mint the NFT. Proof of work on Ethereum. Soon." />
+    <meta property="og:image" content="https://pquantum.xyz/og.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="PQuantum. Break a lock. Mint the proof. An NFT collection you mine in your browser. Soon." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@pquantumxyz" />
+    <meta name="twitter:title" content="PQuantum: an NFT collection you mine in your browser" />
+    <meta name="twitter:description" content="Break a small elliptic-curve lock in your browser and mint the NFT. Proof of work on Ethereum. Soon." />
+    <meta name="twitter:image" content="https://pquantum.xyz/og.png" />
+    <meta name="twitter:image:alt" content="PQuantum. Break a lock. Mint the proof. An NFT collection you mine in your browser. Soon." />
+    <link rel="icon" type="image/svg+xml" href="brand/mark-on-dark.svg" />
+  </head>
+  <body>
+    <main class="soon">
+      <div class="body">
+        <section class="intro">
+          <h1 class="lockup"><svg class="mark" viewBox="136 116 240 280" width="42" height="49" aria-hidden="true"><rect x="136" y="316" width="40" height="40" fill="#EDE9DF"/><rect x="136" y="156" width="40" height="40" fill="#EDE9DF"/><rect x="176" y="276" width="40" height="40" fill="#EDE9DF"/><rect x="176" y="196" width="40" height="40" fill="#EDE9DF"/><rect x="256" y="356" width="40" height="40" fill="#EDE9DF"/><rect x="256" y="116" width="40" height="40" fill="#EDE9DF"/><rect x="296" y="316" width="40" height="40" fill="#EDE9DF"/><rect x="296" y="156" width="40" height="40" fill="#EDE9DF"/><rect x="336" y="276" width="40" height="40" fill="#EDE9DF"/><rect x="336" y="196" width="40" height="40" fill="#FF4F2B"/></svg><span><b>PQ</b>uantum</span></h1>
+          <p class="lead">An NFT collection you mine in your browser by breaking a small elliptic-curve lock. Proof of work on Ethereum.</p>
+          <ul class="facts">
+            <li>Each lock is derived from your own address.</li>
+            <li>Difficulty rises as more are mined.</li>
+            <li>The art is an on-chain terminal screen, in rarity tiers.</li>
+            <li>No owner, no admin keys.</li>
+          </ul>
+          <p class="when"><span class="soon-word">Soon</span><span class="cursor" aria-hidden="true"></span></p>
+          <p class="follow"><a href="https://x.com/pquantumxyz" rel="noopener noreferrer">Follow @pquantumxyz on X</a></p>
+        </section>
+
+        <figure class="term" aria-labelledby="term-cap">
+          <div class="term-bar"><span id="bar-l">demo · toy numbers</span><span id="bar-r">10-bit lock</span></div>
+          <pre class="term-body" id="screen" aria-hidden="true"><span class="dim">$ pq demo --toy-lock</span>
+curve  y² = x³ − 3x + 15 mod 1019
+order  977 points, a 10-bit lock
+G      ( 100,  371)
+P      (<span id="px">   9</span>, <span id="py"> 531</span>)
+find   k with k·G = P
+try    k = <span id="tk">731</span>   k·G = (<span id="tx">   9</span>, <span id="ty"> 531</span>)
+lock   <span id="st" class="hi">broken, k = 731</span></pre>
+          <div class="actions">
+            <button type="button" id="go" class="btn primary">Break a lock</button>
+            <button type="button" id="stop" class="btn" hidden>Cancel</button>
+            <a id="share" class="btn" href="https://x.com/pquantumxyz" target="_blank" rel="noopener noreferrer" hidden>Share on X</a>
+          </div>
+          <figcaption id="term-cap">The 10-bit demo is a toy. <b>Break a lock</b> solves a real 56-bit trial lock in this tab: derived the same way as the locks that mint, from a random value made in your browser, and smaller. It mints nothing; nothing is stored or sent.</figcaption>
+          <p class="sr" id="live" aria-live="polite"></p>
+        </figure>
+      </div>
+    </main>
+    <script type="module" src="/src/soon/main.ts"></script>
+  </body>
+</html>
