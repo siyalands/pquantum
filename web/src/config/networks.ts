@@ -68,7 +68,16 @@ export function parseRpcList(s: string | undefined | null): string[] {
  * Read endpoints for a chain: VITE_RPC_URLS_<chainId> first (a dedicated provider, set at build time; anything in a
  * static site is public, so use a key that is restricted to this domain), then the verified public list.
  */
-export function rpcEndpoints(chainId: number, env: Record<string, string | undefined> = import.meta.env as Record<string, string | undefined>): RpcEndpoint[] {
+// Only these keys are read. Never pass `import.meta.env` whole: the bundler would inline every VITE_* variable of the
+// build machine (hosting providers add their own) into the public bundle.
+const BUILD_ENV: Record<string, string | undefined> = {
+  VITE_RPC_URLS_1: import.meta.env.VITE_RPC_URLS_1,
+  VITE_RPC_URLS_11155111: import.meta.env.VITE_RPC_URLS_11155111,
+  VITE_RPC_LOG_RANGE_1: import.meta.env.VITE_RPC_LOG_RANGE_1,
+  VITE_RPC_LOG_RANGE_11155111: import.meta.env.VITE_RPC_LOG_RANGE_11155111,
+};
+
+export function rpcEndpoints(chainId: number, env: Record<string, string | undefined> = BUILD_ENV): RpcEndpoint[] {
   const shipped = ((endpoints.chains as Record<string, RpcEndpoint[]>)[String(chainId)] ?? []).map((e) => ({ ...e }));
   const extra = parseRpcList(env[`VITE_RPC_URLS_${chainId}`]).map((url) => ({
     url,
