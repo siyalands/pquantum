@@ -1,0 +1,39 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+# Same compiler settings as Uniswap v4-core v4.0.0 (the PoolManager deployed on mainnet), so that the
+# PoolManager built for the local test layer is the same code as the deployed one.
+solc = "0.8.26"
+evm_version = "cancun"
+via_ir = true
+optimizer = true
+optimizer_runs = 44444444
+bytecode_hash = "none"
+gas_limit = "300000000"
+fs_permissions = [{ access = "read-write", path = "snapshots/" }]
+remappings = [
+    "forge-std/=lib/forge-std/src/",
+    "v4-core/=lib/v4-core/",
+    "@uniswap/v4-core/=lib/v4-core/",
+    "v4-periphery/=lib/v4-periphery/",
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "solmate/=lib/v4-core/lib/solmate/",
+]
+
+[profile.default.fuzz]
+runs = 1000
+seed = "0x2acc"
+
+[profile.default.invariant]
+runs = 256
+depth = 128
+fail_on_revert = false
+
+[fmt]
+line_length = 120
+
+[lint]
+# The linter is run separately (`forge lint`); builds stay quiet. Remaining notes are about deliberate
+# choices: SPEC-mandated UPPER_CASE immutables and width casts that are bounded by construction.
+lint_on_build = false

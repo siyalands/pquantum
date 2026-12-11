@@ -1,0 +1,249 @@
+SPEC ISSUES - contracts/market (TOKEN and HOOK), task B2
+=========================================================
+
+Written against docs/SPEC.md draft 1 (2026-12-11) plus two owner decisions relayed during the task:
+  D1  no deployer ETH and no genesis supply; the pool is opened by openPool() from the ETH the hook
+      collected before the gate ("launch reserve"), at a constant LAUNCH_PRICE (working value 0.000005 ETH per
+      whole TOKEN); a separate, testnet-only variant with a sweeper.
+  D2  launch fee decay window 60 s (not 600 s), measured from the openPool block.
+Each entry: SPEC section, what is wrong or open, what was implemented (most conservative reading), and a
+recommendation. Ordered by importance. "Tested" names the test in test/utils/MarketSuite.sol (runs in both
+layers) unless stated.
+
+Everything in SPEC 25 about Uniswap v4 that concerns this task was executed against the real mainnet
+PoolManager (0x000000000004444c5dc75cB358380D2e3dE08A90, address read from
+docs.uniswap.org/contracts/v4/deployments on 2026-12-11) on a fork, and the PoolManager compiled here from
+v4-core tag v4.0.0 was shown to be byte-identical to the deployed code (test_fork_localPoolManagerIsTheDeployedCode).
+Confirmed by execution: ETH can be taken inside both swap callbacks; the delta signs of 15.5 are right;
+a nested swap in afterSwap works; noSelfCall holds for initialize, modifyLiquidity and swap; liquidity
+removal and the zero-liquidity "poke" are blocked by beforeRemoveLiquidity.
+
+
+----------------------------------------------------------------------------------------------------
+I-1  [D1, SPEC 12, 15.3]  Opening price is fixed, but burners already hold TOKEN: first-block dump
+----------------------------------------------------------------------------------------------------
+The pool opens with R ETH and T = R / LAUNCH_PRICE TOKEN, whatever amount of TOKEN NFT burns have minted
+before the gate. Nothing ties LAUNCH_PRICE to that outstanding supply. With no burns the hook has received
+2.0488 ETH at mint 1016, so R = 1.5366 ETH (project share 0.5122 ETH) and T = 307 321 TOKEN.
+
+Mint-and-burn before the gate is cheap: a token burned inside its own epoch returns 1000 TOKEN, and the mint
+price is 0.00496 ETH in epoch 5 and less before (0.01008 ETH in epoch 6). At the working LAUNCH_PRICE 1000
+TOKEN are nominally 0.005 ETH, i.e. every mint of epochs 0-5 (504 tokens, up to 504 000 TOKEN) can be turned
+into TOKEN at or below the opening price, for the mint price plus the lock work and the loss of future rent.
+That overhang can exceed the pool's whole TOKEN side.
+
+What a dump of S pre-existing TOKEN does at opening (gross, before the fee; x*y=k, R = 1.5366 ETH):
+
+  LAUNCH_PRICE   T in pool   S = 50 000         S = 200 000        S = 500 000
+  0.000005       307 321     0.215 ETH (14 %)   0.606 ETH (39 %)   0.952 ETH (62 %)   of the reserve leaves
+                             price -> 74 %      price -> 37 %      price -> 14.5 %    of LAUNCH_PRICE
+  0.00001        153 661     0.377 ETH (25 %)   0.869 ETH (57 %)   1.175 ETH (76 %)
+                             price -> 57 %      price -> 19 %      price -> 5.5 %
+  0.00002         76 830     0.606 ETH (39 %)   1.110 ETH (72 %)   1.332 ETH (87 %)
+                             price -> 37 %      price -> 7.7 %     price -> 1.8 %
+
+So the higher LAUNCH_PRICE is, the thinner the TOKEN side of the pool, the more of the reserve the same
+overhang extracts, and the stronger the incentive to mint-and-burn before the gate (1000 TOKEN are nominally
+0.01 ETH at 0.00001 = the epoch-6 mint price, and 0.02 ETH at 0.00002 = twice it: burning every epoch-6
+mint becomes profitable on paper). For buyers it is the reverse: a first-block buyer of 0.1 ETH pays an
+effective 0.0000103 / 0.0000207 / 0.0000413 ETH per TOKEN at the 50 % fee and 0.0000056 / 0.0000112 /
+0.0000224 once the fee is 5 %.
+The launch fee only delays the dump: 50 % at the opening block, 5 % after 60 s (five blocks).
+
+Implemented: exactly D1. The price is one constant (Hook.LAUNCH_PRICE); the opening sqrt price and T are
+derived from it and nothing else depends on its value. Tested: test_open_tokensHeldByBurnersAndByTheHook
+(a 299 000 TOKEN dump in the opening block takes ~1.2 ETH out of a 6 ETH pool, half of it kept as fee).
+Recommendation: decide LAUNCH_PRICE together with the burn rule. Either (a) keep 0.000005 or lower, accept
+the overhang, and say so; or (b) have the collection refuse burns until the pool is open (then no TOKEN
+exists before T and the opening price is real) - this contradicts point 5 of D1, so it is the owner's call;
+or (c) set T from the outstanding supply instead of a constant price. A higher LAUNCH_PRICE makes this worse,
+not better.
+
+----------------------------------------------------------------------------------------------------
+I-2  [15.6, afterSwap]  A buyback inside somebody else's swap can fail; it must not block the swap
+----------------------------------------------------------------------------------------------------
+Unsafe as written. In afterSwap the swapper has not settled yet. The buyback takes the TOKEN it bought out of
+the PoolManager and burns it; after a sell several times the size of the pool (several times the pool's TOKEN;
+about 5x with a full 0.04 ETH budget and a 1.5 ETH pool), the buyback buys more TOKEN than the PoolManager physically holds at that
+moment and `take` reverts - which, per SPEC, would revert the seller's swap. Found by the fuzz test. The same
+happens if the caller left an ERC-20 "synced" in the PoolManager (PoolManager.sync needs no unlock; a native
+settle then reverts NonzeroNativeValue). In an ownerless contract, anything that lets the buyback revert a
+trade is a liveness risk for the only pool.
+Implemented: afterSwap runs the buyback through a self-call (`buybackInSwap()`, callable only by the hook
+itself) inside try/catch. If the buyback cannot complete it is undone as a whole and skipped; the ETH stays
+queued, the block's allowance is not consumed, and the swap goes through. The public `buyback()` is unchanged
+(it reverts on failure). Cost: about 3k gas per swap. A caller can also skip the buyback on purpose (by
+starving the inner call of gas); that loses nothing, anyone can call buyback().
+Tested: test_buyback_skippedWhenThePoolManagerCannotDeliverYet, test_buyback_staleTokenSyncOnlyHurtsTheCaller,
+test_buybackInSwap_onlySelf, testFuzz_swap_sellExactTokenIn.
+Recommendation: adopt in SPEC 15.6 ("a buyback that cannot complete is skipped, never reverts the swap").
+
+----------------------------------------------------------------------------------------------------
+I-3  [15.6, 22 A19/A20]  What the per-block limits bound, and what they do not
+----------------------------------------------------------------------------------------------------
+The limits bound one block: at most CAP_PER_BLOCK ETH, and the buyback never leaves the price more than 1 %
+above the price before the block's first trade (verified as an invariant; the anchor really is the
+block-start price because every swap passes beforeSwap and nobody can change liquidity).
+SPEC's sentence "buying ahead of a buyback and selling after it always loses more in fees than the buyback
+can move the price" is true for one block only (tested with fuzzing: a same-block sandwich and a
+pump-then-next-block round trip both lose at least 7.5 % of the stake). It is false across blocks: the queue
+is public, so a queue that is large against the pool is a guaranteed stream of buys of up to 1 % per block,
+and holding through more than about ten blocks of it beats the 10 % round-trip fee.
+test_attack_longQueueFrontRunIsProfitable_documented shows a profit on 1 ETH held through 60 blocks of a
+3 ETH queue against a 6 ETH pool. This is not theft - it is what a buyback does: the queue's ETH goes to
+whoever sells into it - but the per-block limits do not prevent it, and there is no TWAP or other long-run
+price reference. Under D1 the queue is ~0 at opening (the reserve became liquidity), which removes the
+largest instance (1.5 ETH queued behind a closed gate). It remains for any burst of inflow, e.g. a late
+epoch's mint ETH (0.049 ETH per mint in epoch 10, 0.037 ETH of it queued = about one block of cap each).
+Also: A20's "pump in block N so block N+1 buys high" costs the protocol at most CAP_PER_BLOCK of badly priced
+buying per block the pump is held, and the pumper pays 5 % each way on the whole pump, 75 % of which lands in
+the queue. Not profitable in the fuzz tests; accepted.
+Implemented: as SPEC. Recommendation: accept, and reword 15.6/A19 to "within one block".
+
+----------------------------------------------------------------------------------------------------
+I-4  [3.3, 26.4]  CAP_PER_BLOCK is an immutable, but the pool depth is now unknown at deployment
+----------------------------------------------------------------------------------------------------
+SPEC recommends CAP_PER_BLOCK = LAUNCH_ETH / 125 (0.04 ETH for 5 ETH). Under D1 the depth is the reserve at
+the gate (~1.54 ETH without burns, more with dead-token cuts and gifts). With 0.04 ETH and a 1.54 ETH pool
+the 1 % price limit (about 0.0077 ETH per block) is always the tighter one unless a sell came first in the
+block; then the cap allows up to 2.6 % of the pool's ETH per block.
+Implemented: constructor argument, immutable, as SPEC (tests use 0.04 ETH).
+Recommendation: either accept 0.04 ETH, or fix the cap in openPool() as ethUsed / 125 (one more stored
+value, still no setter). Owner decision.
+
+----------------------------------------------------------------------------------------------------
+I-5  [D1, 15.2]  receive() now makes one guarded external call (lazy opening)
+----------------------------------------------------------------------------------------------------
+SPEC 15.2 says receive() makes no external calls. D1 allows opening the pool lazily from the ETH entry point
+"if that is safe". Implemented: when the sender is COLLECTION and the pool is not open, receive() tries
+`this.openPool()` in try/catch after accounting the ETH. Consequences, all tested
+(test_open_lazilyFromCollectionPush, test_open_lazyAttemptNeverBlocksThePush,
+test_open_onlyCollectionPushTriggersLazily):
+  - The pool opens inside the 1016th mint itself (the collection has already counted the mint when it pushes
+    ETH, SPEC 8.2 steps 9 and 13), so the opening time is the threshold mint's time, as SPEC 15.4 wanted, and
+    nobody gets to choose the opening moment. That mint pays about 375k extra gas (measured).
+  - It can never make the push fail: gate not reached, broken collection views, PoolManager already unlocked,
+    re-entrancy lock held or too little gas all end in "not opened, ETH accounted". A gas-starved attempt
+    leaves no half-open pool. openPool() stays public for that case.
+  - Every earlier mint pays about 7k gas for the failed attempt (measured).
+  - It relies on Collection calling the hook with all gas and not from inside a PoolManager unlock.
+Recommendation: keep. If the owner prefers the letter of 15.2, delete the three lines; then somebody has to
+call openPool() and can pick the moment (bundle openPool + buy), which the 50 % opening fee still covers.
+
+----------------------------------------------------------------------------------------------------
+I-6  [D1/D2, 15.4, 15.5]  Fee clock starts at openPool, not at mintedAt(1016); gate no longer read in swaps
+----------------------------------------------------------------------------------------------------
+SPEC 15.4 latches tradingSince = COLLECTION.mintedAt(1016) at the first swap. With openPool() there is one
+moment at which trading becomes possible, so tradingSince = block.timestamp of openPool (D2: "from the
+openPool block"). With the lazy opening both are the same second. Consequences: the hook calls the collection
+only in openPool() (totalMinted once); swaps and buyback() never call it, so a reverting or lying collection
+cannot affect trading after the opening, and mintedAt() is not used by the hook at all
+(test_collection_irrelevantOnceOpen, test_collection_revertingViewsOnlyDelayOpening).
+With a 60 s window the decay is five blocks: 50 % in the opening block, 41 % one block later, 5 % from the
+sixth block (check values +1 s 4925, +12 s 4100, +30 s 2750, +59 s 575, +60 s 500 bps). It is a deterrent for
+the opening block only; a sniper who waits one minute pays the standing fee.
+DECAY_WINDOW is one named constant.
+
+----------------------------------------------------------------------------------------------------
+I-7  [15.5]  Fee of the two beforeSwap shapes is charged on the specified amount even on a partial fill
+----------------------------------------------------------------------------------------------------
+Rows 1 and 2 take the fee before the swap, on the amount the swapper specified. If the swapper's own
+sqrtPriceLimit stops the swap early, the fee is still the full one: on a buy of exact 1 ETH in that fills
+0.6 %, the swapper pays 0.05 ETH fee plus the sliver; on a sell for exact ETH out the swapper can even end
+up owing ETH (delivered < fee). Only the swapper's own limit triggers it; routers that use amount
+limits instead of price limits never do.
+Implemented: as SPEC (test_fee_partialFillChargesTheFullSpecifiedAmount). Recommendation: accept and document
+for integrators, or move all four shapes to afterSwap (fee on what the pool actually moved) - cleaner, but a
+rule change.
+
+----------------------------------------------------------------------------------------------------
+I-8  [15.3, 15.1]  beforeInitialize / beforeAddLiquidity never see the hook's own calls
+----------------------------------------------------------------------------------------------------
+"require sender == address(this)" in these two callbacks can never be true: the PoolManager skips a hook's
+callbacks for actions the hook itself starts. Effect is what SPEC wants - every call that reaches them is
+refused, the hook's own initialize/modifyLiquidity go through - but the same mechanism means
+beforeRemoveLiquidity would not stop the hook itself. Liquidity is permanent because Hook contains no code
+that calls modifyLiquidity with a negative or zero delta (test_noAdminSurface checks that the reference's
+owner selectors and the testnet sweep selector are absent from the deployed bytecode;
+invariant_liquidityIsPermanent).
+Pool hijack (D1 question): nobody but the hook can initialise the hook's pool key, before or after the hook
+has code - before deployment the PoolManager rejects the empty answer of a code-less hook address
+(InvalidHookResponse), afterwards beforeInitialize reverts NotAllowed, and other keys naming the hook revert
+WrongPool. Tested on the mainnet fork: test_open_cannotBeHijackedByInitialisingFirst,
+test_open_cannotBeHijackedBeforeTheHookExists. Therefore the pool is initialised inside openPool(), atomically
+with the liquidity; initialising it at deployment with zero liquidity would add nothing (it would also work:
+swaps are gated).
+
+----------------------------------------------------------------------------------------------------
+I-9  [15.2]  ETH that arrives unaccounted is stuck for ever; pool donations are uncollectable
+----------------------------------------------------------------------------------------------------
+receive() ignores ETH from the PoolManager and from WETH (by design). Anyone can route ETH to the hook through
+PoolManager.take, and ETH can be forced in (self-destruct, block rewards). Such ETH is in no bucket and no
+function can move it. The invariant only improves (balance > debts). Likewise PoolManager.donate() to the
+pool accrues as fee growth of the hook's position, which the hook never collects (a poke is a "remove").
+Implemented: as SPEC; no sweep on mainnet. Tested: test_eth_forcedAndPoolManagerEthIsHarmless,
+test_eth_poolDonationDoesNotTouchTheHook. Recommendation: accept (a "fund the surplus" function would be
+harmless but is one more entry point).
+
+----------------------------------------------------------------------------------------------------
+I-10  [D1, 14, 17.2, 17.3]  Interface changes forced by the amendment
+----------------------------------------------------------------------------------------------------
+Token: no GENESIS_SUPPLY; new launchMint(uint256) (only HOOK, once; errors NotHook, LaunchAlreadyMinted),
+launchMinted(), launchSupply(). The once-only rule is enforced in the token, not only by the hook's code.
+Token constructor checks of SPEC 2.2 step 4 are unchanged (hook has code, Hook.TOKEN, Hook.COLLECTION).
+Collection (step 5) can still check Token.COLLECTION and Token.HOOK.
+Hook: launch(), LAUNCH_ETH, WrongLaunchValue removed; added openPool(), launchReserve(), launchEthUsed(),
+LAUNCH_PRICE(), TRADING_OPENS_AT(), NothingToLaunch, buybackInSwap() (I-2). queue() is 0 before the
+opening. The third field of Funded is the launch reserve before the opening and the queue afterwards.
+totals().tokenBurned counts buyback burns only. Constructor: (poolManager, token, collection, weth, project,
+capPerBlock). Deployment step 6 (launch with ETH) disappears.
+Rounding of T: T = floor(reserve * 10^18 / LAUNCH_PRICE); exact for the working value. Liquidity is the
+largest amount both sides can pay for at the opening sqrt price (rounded down from the constant); the
+position takes at most the reserve and at most T. Measured dust: 145 wei of ETH on a 6 ETH reserve (goes to
+the queue) and ~1.5e-16 TOKEN (burned, together with any TOKEN somebody sent to the hook).
+testFuzz_open_rounding covers reserves from 750 000 wei to 15 000 ETH. A reserve of 0 reverts NothingToLaunch;
+the pool can then be opened as soon as any ETH has arrived.
+
+----------------------------------------------------------------------------------------------------
+I-11  [15.6]  Dust queue makes every first swap of a block pay for a buyback
+----------------------------------------------------------------------------------------------------
+There is no minimum budget. Each swap's own fee tops the queue up, so in practice the first swap of every
+block carries a buyback (about +80-135k gas, see README) even if it only spends a few thousand wei, and
+anyone can keep it that way by sending 1 wei. Implemented as SPEC. Recommendation: consider a minimum
+(e.g. skip while queue < 0.001 ETH) - a rule change, owner decision.
+
+----------------------------------------------------------------------------------------------------
+I-12  [15.4, 22]  Trust in the collection address
+----------------------------------------------------------------------------------------------------
+The hook cannot verify the collection: whatever sits at COLLECTION decides when the pool opens (one
+totalMinted() read) and is the unlimited minter of TOKEN afterwards. A collection that reverts only delays
+the opening; one that lies opens it early with whatever reserve exists
+(test_collection_lyingAboutMintsOpensEarly_trustAssumption). A22 (constructor cross-checks) is the only
+defence and it is in Token/Collection, not in the hook: the hook is deployed first and cannot check
+addresses that do not exist yet.
+
+----------------------------------------------------------------------------------------------------
+I-13  [3.3]  Uniswap governance can switch on a protocol fee for the pool
+----------------------------------------------------------------------------------------------------
+The pool's LP fee is 0, but the PoolManager's protocol-fee controller can set up to 0.1 % per direction on any
+pool. It would be taken from the swap input in addition to the hook's fee, including on the hook's own
+buyback swaps. Nothing breaks (the hook's formulas use the amounts the pool reports). Not preventable.
+
+----------------------------------------------------------------------------------------------------
+I-14  [2.2, 17]  Smaller points
+----------------------------------------------------------------------------------------------------
+- v4-periphery has no git tags. Used the commit of npm release @uniswap/v4-periphery 1.0.1
+  (ea2bf2e1ba6863bb809fc2ff791744f308c4a26d); only LiquidityAmounts.sol is used, compiled against v4-core
+  v4.0.0.
+- A re-entrant PROJECT cannot re-enter the hook's own functions (TransferFailed), but may trade in the pool
+  while being paid; state is final before the transfer (test_project_reentrancyIsRefused).
+- WETH address is still "from memory" in SPEC 3.3; the fork tests run unwrapRoyalties() against the contract
+  at 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 successfully. Verify again at deployment.
+- Well-known test addresses (forge's makeAddr("alice")) carry EIP-7702 sweeper code on mainnet; irrelevant
+  for the contracts, but fork tests must not use them.
+- Not tested: the real Universal Router / V4Router and Quoter against this hook (tests use a minimal
+  router). Exact-output quoting with hook deltas should be checked with the front end's router before launch.
+- The testnet variant (src/testnet/TestnetHook.sol) is a subclass in its own file; its constructor and its
+  sweep() revert on chain id 1. To allow it, Hook marks unlockCallback `virtual` and keeps a few helpers
+  `internal`; that changes no bytecode of Hook. After a sweep the testnet deployment is retired (its books
+  no longer match its balance).
