@@ -186,7 +186,7 @@ function NftPage({ idParam }: { idParam: string }) {
                             <button className="btn" onClick={claim} disabled={claimTx.busy || mo.claimable === 0n}>Claim {formatEth(mo.claimable)}</button>
                             <button className="btn danger" onClick={() => { setUnderstood(false); burnTx.reset(); setConfirmBurn(true); }} disabled={!mo.canBurn}>Burn…</button>
                           </div>
-                          <TxStatus state={claimTx.state} success="Rent sent." />
+                          <TxStatus state={claimTx.state} success="Rent sent." credited="Rent credited, not sent." />
                           {burnTx.state.phase === 'success' ? <TxStatus state={burnTx.state} success="Burned." /> : null}
                         </div>
                       ) : !address ? (

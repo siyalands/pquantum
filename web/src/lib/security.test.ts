@@ -54,8 +54,11 @@ describe('findCreditApi', () => {
   const view = { type: 'function', name: 'creditOf', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] };
   const wd = { type: 'function', name: 'withdrawCredit', stateMutability: 'nonpayable', inputs: [], outputs: [] };
   it('finds the ledger when both functions exist', () => expect(findCreditApi([view, wd])).toEqual({ view: 'creditOf', withdraw: 'withdrawCredit' }));
-  it('finds the v1.2 ledger (owed / withdrawOwed)', () => {
-    expect(findCreditApi([{ ...view, name: 'owed' }, { ...wd, name: 'withdrawOwed' }, { ...wd, name: 'withdrawOwedTo', inputs: [{ type: 'address' }] }])).toEqual({ view: 'owed', withdraw: 'withdrawOwed' });
+  it('finds the v1.2 ledger (owed / withdrawOwed / withdrawOwedTo)', () => {
+    expect(findCreditApi([{ ...view, name: 'owed' }, { ...wd, name: 'withdrawOwed' }, { ...wd, name: 'withdrawOwedTo', inputs: [{ type: 'address' }] }])).toEqual({ view: 'owed', withdraw: 'withdrawOwed', withdrawTo: 'withdrawOwedTo' });
+  });
+  it('offers no "to" variant the guard does not allow', () => {
+    expect(findCreditApi([{ ...view, name: 'owed' }, { ...wd, name: 'withdrawOwed' }, { ...wd, name: 'withdrawAllTo', inputs: [{ type: 'address' }] }])).toEqual({ view: 'owed', withdraw: 'withdrawOwed' });
   });
   it('is null without the ledger', () => {
     expect(findCreditApi([view])).toBeNull();

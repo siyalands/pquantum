@@ -461,6 +461,7 @@ function SolutionRow({ s, units, serialUsed }: { s: Solution; units?: number; se
       abi: d.collection.abi as Abi,
       functionName: 'mint',
       args,
+      asNextBlock: true,
       get value() { return price; },
       preflight: async () => {
         if (address.toLowerCase() !== bound) throw new Error(`This lock is bound to ${shortAddr(s.miner)}. Switch to that account in your wallet.`);

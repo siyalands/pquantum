@@ -1,0 +1,385 @@
+PQuantum: end-to-end test report (built site + browser miner + wallet, pool opening, swaps)
+================================================================================================
+
+Scope. The contract unit and fork suites already pass; this round exercised what they do not: the real product
+path. The built website in app mode, the in-page miner and a wallet sending real transactions, against local
+anvil forks; the pool opening at 1,016 mints followed by real swaps through Uniswap's own router and quoter; and
+a script for the same checks on live Sepolia.
+
+Rules kept. No transaction was sent to any public network. Public endpoints were only read (fork state,
+eth_call, eth_estimateGas, eth_simulateV1). No .env file was read (the site was built from a copy of web/ that
+leaves .env* out). The only keys used are anvil's published dev keys. Nothing was committed, pushed or deployed.
+The default site mode is still "soon" (checked by a default build of the changed sources: no app page in it).
+One point to know: the deploy on the local MAINNET fork (chain id 1) needs CONFIRM_MAINNET="PQuantum mainnet" to
+send at all, so it was set for that one broadcast, whose RPC was 127.0.0.1. Everything else about that guard
+was exercised as simulations only (section A3).
+
+
+1. RESULT IN ONE TABLE
+----------------------
+  part  what                                                              checks   result
+  A1    site + miner + wallet on a fork of the live Sepolia deployment        65   all pass (after the fixes below)
+  A2    fresh deployment, 1,015 scripted real mints with invariants           54   all pass
+  A2    site: mint 1,016, admin page, Open pool, fee decay, credit line       28   all pass
+  A2    pool through Universal Router + V4Quoter (Sepolia fork)               57   all pass
+  A3    mainnet fork, ownerless contracts: deploy, 1,016 mints                54   all pass
+  A3    mainnet fork: openPool, swaps, buyback, burn, royalties, credit       66   all pass
+  B     e2e_live.mjs on the Sepolia fork, full run / DRY_RUN            176 / 37   all pass
+  B     e2e_live.mjs DRY_RUN against live Sepolia (read-only)                      state, art, solvency and mint
+                                                                                   simulation pass; the two
+                                                                                   non-passes are the unfunded
+                                                                                   balances it is meant to report
+  web   unit tests after the fixes                                           114   all pass; tsc clean
+
+No contract defect was found. Seven site defects were found; six are fixed in web/ with tests (section 3).
+
+
+2. WHAT WAS RUN
+---------------
+Forks. anvil 1.5.1 with --hardfork osaka. Osaka is what Ethereum mainnet runs today, so both forks execute
+MAINNET gas rules. Live Sepolia does not: since its 2026-10-06 upgrade it prices state creation several times
+higher (a two-SSTORE contract creation estimates 98,335 gas on a mainnet node and 432,369 on a Sepolia node;
+anvil on either fork gives 97,366). anvil has no hardfork for those rules, so THE SEPOLIA FORK DOES NOT REPRODUCE
+LIVE SEPOLIA GAS. Live-rules numbers in section 4 come from a read-only eth_simulateV1 on a public Sepolia node.
+
+A1, the live deployment (forked at block 12,318,560), site built with VITE_SITE_MODE=app and
+VITE_RPC_URLS_11155111, headless Chrome, injected EIP-1193 wallet announced through EIP-6963, backed by anvil
+dev accounts. Through the page only:
+  connect; wrong network (banner, refused switch explained, switch at mint time); mine a real 54-bit lock in the
+  page (WASM workers, 1-2 s); rejected signature (explained, nothing sent, lock kept); the page shows the
+  transaction it asks to sign; mint; sealed art; reveal; the image on the page equals the tokenURI image and the
+  page's own reference render, byte for byte; reload while a 60-bit lock is being solved (the job returns from
+  IndexedDB, resumes, finishes); wallet reconnects after reload; account switch while a job runs, and right
+  after pressing Mint (nothing is sent); a lock solved for another account cannot be minted; second and third
+  account mint; two mints competing for one block (ours is included, reverts OneMintPerBlock, the lock is kept,
+  the retry succeeds); a mint sent while the newest block holds somebody else's mint; the price changing under a
+  signed mint at the epoch border (reverts WrongPayment on chain, reported, lock kept); a stale lock below the
+  new epoch floor (shown waiting, no Mint button) and accepted again after the idle relief; a larger lock than
+  required; rent equals 0.000014 ETH x mints of the next epoch; claim; claim all (claimMany); a transfer (sent
+  directly: the site has no transfer control by design) with the rent following the token to the new owner, who
+  claims it through the page; burn in its own epoch (countdown, "later mint needed", confirmation box,
+  PQ received = burnReward = 1,000 PQ); an owner whose address refuses ETH (an EIP-7702 delegation that exists
+  on real Sepolia): credited, credit line, withdrawal to another address; admin page invisible for ordinary
+  accounts and visible for the deployer address. No console error, no CSP violation, no signature request of any
+  kind, no read left the fork.
+
+A2, a second fork: the real Deploy.s.sol with an anvil key, START_BITS=40 and LAUNCH_BITS=40 (40 is the lowest
+the deployer accepts), manifest written to a scratch copy; verify() passed. e2e_gate.mjs then sent 1,015 mints
+from eight accounts, every lock solved by the miner library in Node (40 to 53 bits), time warped between
+mints, every mint compared with the SPEC 11.2 model (price, accPerToken, liveEligible, hook share), with 14
+burns (in-epoch and older epochs, so the dead-share path runs), a transfer and 25 claimMany calls in between.
+Invariants at every epoch border and every 100 mints: collection ETH >= rent owed + credited + hookDue (dust
+571 wei at the end); hook ETH = reserve + project share; funded total = sum of the model's hook shares, to the
+wei. Then, through the site: mint 1,016 (an ordinary mint: only a Funded event, pool still closed, 275,973 gas
+against a 259,044 median for the epoch); /admin is the not-found page for other accounts before and after the
+gate and there is no link to it; the deployer gets "Open pool" exactly from the gate on; openPool from the page
+(estimate 391,348, limit 489,185, used 371,448); launch PQ = reserve / LAUNCH_PRICE = 1.5620769 ETH / 0.000005 =
+312,415.38 PQ, total supply grows by exactly that, 37 wei of dust start the queue; the Token page shows the
+fee falling from 50 % to 5 % over 60 s and when the decay ends; a contract that refuses ETH claims through the
+page (credited), and withdraws through the credit line of My NFTs to another address.
+Then e2e_pool.mjs, through Uniswap's deployed Universal Router, V4Quoter, StateView and Permit2 (addresses from
+Uniswap's deployment pages; code checked on the fork first): buy and sell, exact-in and exact-out, every amount
+equal to the quote to the wei; the fee is 5 % of the ETH side in all four cases with the SPEC 15.5 rounding;
+25 % project / 75 % queue; a router minimum one unit above the quote reverts; 1 ETH sent to the hook splits
+25/75; six blocks of buyback() each stop exactly at the 1 % price limit and stay under the cap (pool ETH depth
+/ 125); a block that starts with a large sell spends exactly the cap and later buybacks in that block do
+nothing; bought PQ is burned (totalSupply falls by the event amount); mints after the opening (hook share 25/75,
+the mint itself does not trade); burn after the opening and sale of the PQ; royaltyInfo 5 % to the hook; a WETH
+royalty unwrapped by anyone; pull payments at contract level (claim and burn credit a refusing contract,
+withdrawOwed to it and withdrawOwedTo(0) revert TransferFailed, a stranger gets nothing, withdrawOwedTo pays);
+withdrawProject; final solvency.
+
+A3, a fork of Ethereum mainnet (block 26,610,345): chain id 1 gets the ownerless Collection and Hook and the
+real PoolManager 0x000000000004444c5dc75cB358380D2e3dE08A90. Deploy guard, as simulations: DRY_RUN works without
+the phrase; send mode without CONFIRM_MAINNET and with a wrong-case phrase stop ("set CONFIRM_MAINNET to send");
+missing MINT_START, MINT_START_DELAY, missing PROJECT and PLACEHOLDER_RENDERER are refused. After the local
+deploy verify() passed, the manifest says testnetVariants false and sweeper 0x0. Then the same contract-level
+programme as A2: 1,016 mints with invariants, openPool by an account that is not the deployer, a buy 12 s and
+24 s after the opening paying 41 % and 32 %, and all swap / buyback / burn / royalty / credit checks through the
+mainnet Universal Router 0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af and Quoter
+0x52F0E24D1c21C8A0cB1e5a5dD6198556BD9E1203.
+
+
+3. DEFECTS
+----------
+Fixed ones were fixed in web/ only, with unit tests (src/lib/txOutcome.test.ts, security.test.ts) and re-run
+through A1/A2. Nothing in contracts/*/src was touched.
+
+D-5  HIGH   A mint cannot be sent while the newest block contains a mint.                               FIXED
+     Steps: somebody mints; before the next block arrives, press "Mint for ..." on a ready lock.
+     Expected: the transaction is built; it can only land in a later block.
+     Actual: "Not sent. Someone else minted in this block ... try again in a few seconds". The site simulated
+     and estimated on the newest block, where block.number equals lastMintBlock, so the collection's
+     one-mint-per-block rule reverts the simulation. On a 12 s chain that blocks every visitor for one block
+     after every mint; at a busy launch, with a mint in nearly every block, the site would almost never let
+     anyone mint.
+     Fix: the mint is simulated and estimated on the pending block (number + 1). Checked read-only that all
+     four Sepolia endpoints and the first mainnet endpoint of rpc-endpoints.json answer "pending" with number + 1.
+     src/state/tx.ts (asNextBlock), src/pages/Mine.tsx, src/lib/txOutcome.ts.
+
+D-1  MEDIUM The credit line cannot pay out the accounts it exists for.                                  FIXED
+     Steps: own an NFT with an address that refuses ETH (a contract, or an EOA whose EIP-7702 delegate has no
+     receive: anvil dev accounts 2 and 3 are such on real Sepolia); claim; open My NFTs; "Withdraw credited ETH".
+     Expected: a way to get the credit out.
+     Actual: the only action was withdrawOwed(), which sends to the same refusing address and reverts
+     TransferFailed; withdrawOwedTo was not offered and not in the transaction guard.
+     Fix: an address field and "Withdraw to this address" (withdrawOwedTo). The guard allows that one function
+     and checks its argument (one valid, non-zero address that is not a PQuantum contract, no ETH); the field
+     also rejects a wrong checksum. web/HARDENING.txt lists the function.
+
+D-2  LOW    "Rent sent." although the rent was credited, not sent.                                      FIXED
+     The claim succeeds with a RentDeferred event and no transfer. The page now reads the receipt and says
+     "Rent credited, not sent. <amount> could not be delivered to your address ... Withdraw it under My NFTs."
+
+D-3  LOW    A transaction that was included and reverted is labelled "Not sent.".                       FIXED
+     "Not sent. The transaction was included but reverted ...". Now "Reverted."; "Not sent." only when
+     nothing left the wallet.
+
+D-4  LOW    After its own mint the Mine page keeps the old level, price and epoch for up to 12 s.       FIXED
+     Measured 11 s at the epoch border: the button still offered "Mine a 54-bit lock" while the chain required
+     56. The protocol values are now refreshed as soon as a transaction is included (measured 0 s).
+
+D-6  LOW    The result of a credit withdrawal vanished at once.                                         FIXED
+     The panel disappeared when the credit reached zero, taking "Withdrawn." with it. It now stays, with
+     "nothing left to withdraw", until the page is left.
+
+D-7  LOW    The launch fee on the Token page follows the visitor's clock.                               OPEN
+     The page trusts the local clock when it is within 60 s of the newest block. During the 60 s decay window
+     that is the whole window: with a clock 50 s slow the page showed 50 % and "decay ends in 1:50" when the
+     chain charged 40.25 %. Suggested fix: during the decay window always project from the block timestamp.
+     Display only; the fee charged is the chain's.
+
+Notes that are not defects of the product
+  N-1  Test deployments cannot be built with the documented variables alone: VITE_RPC_URLS_<id> is https-only,
+       the public endpoints stay in the bundle as failover, and the build refuses a manifest whose START_BITS
+       is not 54. web/e2e/mirror.mjs works around all three in a scratch copy (CSP origin added, START_BITS
+       check relaxed in the copy) and the browser harness answers the https alias from the fork and blocks the
+       public endpoints. If more test deployments are planned, a documented test switch would be cleaner.
+  N-2  The anvil dev addresses carry EIP-7702 delegations on real Sepolia and on mainnet (some sweep incoming
+       ETH away, some refuse it). Do not judge payouts on a public network with those keys; e2e_live.mjs counts
+       a credit as payment and says so, and for clean fork runs the delegations were cleared with anvil_setCode.
+  N-3  anvil does not maintain the EIP-2935 history contract on a fork, so a reveal more than 256 blocks after
+       the mint gets a wrong seed there. Fork artefact; the tools keep reveals inside 256 blocks.
+  N-4  capNow() read with eth_call on the newest block returns that block's own cap when the hook was touched
+       in it (SPEC 15.6 says so); the cap the next block will use is the "pending" read. Integrators showing
+       the cap should read it on pending or compute it from liquidity and price, as the Token page does.
+  N-5  Gas limits proposed by the site covered every transaction (mint: estimate + 50 %, others + 25 %). One
+       claim used 1 gas more than its estimate; the headroom absorbs it.
+  N-6  src/lib/math.ts still cites SPEC v1.1 in its header (cosmetic, not changed).
+
+
+4. GAS
+------
+"Sepolia fork" and "mainnet fork" are anvil with Osaka rules, i.e. today's mainnet pricing. "Live Sepolia
+rules" is a read-only eth_simulateV1 of real solved locks on top of the live state at a public Sepolia node.
+
+                                         Sepolia fork       mainnet fork      live Sepolia rules
+  deploy, 5 transactions                 13,045,053         12,517,572        not measured
+    Primes / Renderer                    1,520,956 / 2,216,605 on both
+    Hook / Token / Collection            4,419,288 / 1,303,619 / 3,584,585 (testnet variants)
+                                         3,957,837 / 1,303,575 / 3,518,599 (ownerless)
+  mint, ordinary                         224k-279k          228k-278k         480k-506k (650k from a new account)
+    median in epoch 6                    259,044            259,264
+  mint, first of an epoch                271k-312k          270k-321k         710,589
+  mint through the site (estimate=used)  249k-306k          -                 estimate 655k-663k (DRY_RUN)
+  reveal                                 39,122             -                 47,522
+  claim                                  63,004             -                 147,324
+  claimMany                              100,911 (2)        about 36.7k/token 401,381 (3)
+                                         1.10M (30)         at 30
+  transferFrom                           41,824             -                 57,016
+  burn                                   69,550-120,838     69,528-120,816    200,427-400,998
+  openPool                               371,448            371,108           1,453,650 (SPEC 15.3, measured on
+    estimate / site limit                391,348 / 489,185  391,008 / -       the earlier live deployment)
+  swap, buy exact ETH in                 147,705-246,441    148,480-246,260   not measured
+  swap, buy exact PQ out                 196,598            197,305
+  swap, sell exact PQ in                 208,535            208,321
+  swap, sell exact ETH out               209,401            208,374
+  buyback()                              117,269            117,127
+  claim by a refusing owner (credited)   91,743-108,850     91,721
+  withdrawOwedTo                         36,021-60,210      60,166
+  withdrawProject / unwrapRoyalties      59,745 / 47,777    59,703 / 47,733
+A buy is cheapest (148k) when the trade itself moved the price more than 1 %, because the in-swap buyback is
+skipped; with a buyback it costs up to 246k.
+Site estimate versus gas used, every transaction of A1 and A2: estimate = used for mints and reveal; claims and
+burns used 0-3 % less than the estimate, openPool 5 % less; the limit was never the binding number.
+
+
+5. CAN AN EXTERNAL VENUE ROUTE THE POOL?
+----------------------------------------
+Yes. The pool is an ordinary Uniswap v4 pool key with a hook; Uniswap's unmodified Universal Router executed
+all four swap kinds and the V4Quoter quoted them to the wei on both forks. What a venue needs:
+
+  PoolKey   currency0 = 0x0000000000000000000000000000000000000000 (native ETH)
+            currency1 = the PQ token      fee = 0      tickSpacing = 60      hooks = the Hook
+  poolId    keccak256(abi.encode(PoolKey))
+  Live Sepolia deployment (pool not open yet, 2 of 1,016 minted):
+            currency1 0x55251D952fb0e7E959155cFcB2D4f8457E8720EE   hooks 0x8219c23ac09ffd4909760bB4de363A651c3A2aCC
+            poolId    0x16128aaa631cf410b5ba704f6835a6c19eec484e879562f95105d66aeea8b885
+  Sepolia   PoolManager 0xE03A1074c86CFeDd5C142C4F04F1a1536e203543   Universal Router 0x3A9D48AB9751398BbFa63ad67599Bb04e4BdF98b
+            V4Quoter 0x61B3f2011A92d183C7dbaDBdA940a7555Ccf9227      StateView 0xE1Dd9c3fA50EDB962E442f60DfBc432e24537E4C
+  Mainnet   PoolManager 0x000000000004444c5dc75cB358380D2e3dE08A90   Universal Router 0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af
+            V4Quoter 0x52F0E24D1c21C8A0cB1e5a5dD6198556BD9E1203      StateView 0x7fFE42C4a5DEeA5b0feC41C94C136Cf115597227
+  Permit2   0x000000000022D473030F116dDEE9F6B43aC78BA3 (sells: PQ.approve(Permit2), Permit2.approve(PQ, router))
+
+  - A buy is zeroForOne = true. hookData is ignored: send 0x.
+  - The LP fee is 0. The hook takes its fee in ETH through beforeSwap / afterSwap return deltas (hook permission
+    bits 0x2ACC): feeAt(block.timestamp) bps, 500 from 60 s after the opening. Quote with the V4Quoter or any
+    simulation that runs the hook; pool math alone is 5 % off.
+  - Bound trades by amounts, never by sqrtPriceLimitX96: a swap stopped early by a price limit still pays the fee
+    on the specified ETH amount.
+  - Liquidity is one full-range position owned by the hook; nobody can add or remove liquidity.
+  - A swap may carry a buyback swap by the hook in afterSwap (try/catch, it never blocks the trade); allow
+    about 250k gas for a swap.
+  - Not tested: whether Uniswap's own interface or routing API lists a pool with this hook. That is their
+    indexing and allowlist decision, not something a fork can show.
+
+Working example on the A2 fork (fresh deployment: PQ 0x93FeD7e641e27C7B62ceef89cEee42ccf3be893f, hook
+0x68F3a6476D8464d9147Ec05AE4D0012d8227EacC, poolId 0x80cc93e4c33ea3ec508d0e137c54a01cdcc20cea1cdbdd2ac1a6094ac7fa88b1).
+For another deployment only the two addresses inside the PoolKey change. e2e_pool.mjs prints the same set for
+whatever deployment it runs on (E2E_OUT writes it as JSON).
+
+  Quote, buy with 0.01 ETH: eth_call to the V4Quoter, quoteExactInputSingle((poolKey, true, 1e16, 0x))
+    returned 1744321262844407502833 (PQ base units), first word of the result
+      0xaa9d21cb00000000000000000000000000000000000000000000000000000000000000200000000000000000000000
+      00000000000000000000000000000000000000000000000000000000000000000093fed7e641e27c7b62ceef89ceee42
+      ccf3be893f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000003c00000000000000000000000068f3a6476d8464d9147ec05ae4d001
+      2d8227eacc00000000000000000000000000000000000000000000000000000000000000010000000000000000000000
+      00000000000000000000000000002386f26fc10000000000000000000000000000000000000000000000000000000000
+      00000001000000000000000000000000000000000000000000000000000000000000000000
+
+  Swap, the same buy with a 1 % minimum: to the Universal Router, value 10000000000000000 wei,
+    execute(0x10, [abi.encode(actions 0x060c0f, [swap params, (ETH, amountIn), (PQ, minOut)])], deadline)
+    executed on the fork as written, 165,610 gas, received exactly the quoted amount
+      0x3593564c00000000000000000000000000000000000000000000000000000000000000600000000000000000000000
+      0000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000
+      006b1dc6ed00000000000000000000000000000000000000000000000000000000000000011000000000000000000000
+      000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      000000000100000000000000000000000000000000000000000000000000000000000000200000000000000000000000
+      000000000000000000000000000000000000000340000000000000000000000000000000000000000000000000000000
+      000000004000000000000000000000000000000000000000000000000000000000000000800000000000000000000000
+      000000000000000000000000000000000000000003060c0f000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000000000000000000000000000000000000000030000000000000000000000
+      000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000
+      00000001e000000000000000000000000000000000000000000000000000000000000002400000000000000000000000
+      000000000000000000000000000000000000000160000000000000000000000000000000000000000000000000000000
+      000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      0093fed7e641e27c7b62ceef89ceee42ccf3be893f000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000000000003c0000000000000000000000
+      0068f3a6476d8464d9147ec05ae4d0012d8227eacc000000000000000000000000000000000000000000000000000000
+      0000000001000000000000000000000000000000000000000000000000002386f26fc100000000000000000000000000
+      0000000000000000000000005d9d3f454785ac83dc000000000000000000000000000000000000000000000000000000
+      000000012000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000002386f26fc100000000000000000000000000
+      00000000000000000000000000000000000000004000000000000000000000000093fed7e641e27c7b62ceef89ceee42
+      ccf3be893f00000000000000000000000000000000000000000000005d9d3f454785ac83dc
+
+  Quote, sell that PQ: quoteExactInputSingle((poolKey, false, amount, 0x)) returned 9024999999999999 wei
+      0xaa9d21cb00000000000000000000000000000000000000000000000000000000000000200000000000000000000000
+      00000000000000000000000000000000000000000000000000000000000000000093fed7e641e27c7b62ceef89ceee42
+      ccf3be893f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000003c00000000000000000000000068f3a6476d8464d9147ec05ae4d001
+      2d8227eacc00000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000005e8f5202bf31b0d7f1000000000000000000000000000000000000000000000000000000
+      00000001000000000000000000000000000000000000000000000000000000000000000000
+
+  Swap, the sell (after the two approvals), value 0
+      0x3593564c00000000000000000000000000000000000000000000000000000000000000600000000000000000000000
+      0000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000
+      006b1dc6ed00000000000000000000000000000000000000000000000000000000000000011000000000000000000000
+      000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      000000000100000000000000000000000000000000000000000000000000000000000000200000000000000000000000
+      000000000000000000000000000000000000000340000000000000000000000000000000000000000000000000000000
+      000000004000000000000000000000000000000000000000000000000000000000000000800000000000000000000000
+      000000000000000000000000000000000000000003060c0f000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000000000000000000000000000000000000000030000000000000000000000
+      000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000
+      00000001e000000000000000000000000000000000000000000000000000000000000002400000000000000000000000
+      000000000000000000000000000000000000000160000000000000000000000000000000000000000000000000000000
+      000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      0093fed7e641e27c7b62ceef89ceee42ccf3be893f000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000000000003c0000000000000000000000
+      0068f3a6476d8464d9147ec05ae4d0012d8227eacc000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000000000000000000000005e8f5202bf31b0d7f10000000000000000000000
+      00000000000000000000000000001fbe1b97e82bff000000000000000000000000000000000000000000000000000000
+      000000012000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000004000000000000000000000000093fed7e641e27c7b62ceef89ceee42
+      ccf3be893f00000000000000000000000000000000000000000000005e8f5202bf31b0d7f10000000000000000000000
+      000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000001fbe1b97e82bff
+
+Actions: 0x06 SWAP_EXACT_IN_SINGLE (PoolKey, zeroForOne, amountIn, amountOutMinimum, hookData), 0x08
+SWAP_EXACT_OUT_SINGLE (PoolKey, zeroForOne, amountOut, amountInMaximum, hookData), 0x0c SETTLE_ALL (currency,
+max), 0x0f TAKE_ALL (currency, min). A buy for an exact PQ amount sends the maximum as value and adds the
+router command 0x04 SWEEP (ETH, recipient, 0) to get the rest back.
+
+
+6. THE LIVE SCRIPT (PART B)
+---------------------------
+contracts/integration/tools/e2e_live.mjs. Node, the repository's miner library and viem; no new dependency
+(run "npm install" in web/ once). Everything comes from environment variables; no file is read for keys and
+no key is printed. It refuses chain id 1.
+
+  cd contracts/integration
+  E2E_RPC_URL=<https Sepolia endpoint> E2E_MANIFEST=deployments/11155111.json   E2E_KEYS=<key1>,<key2>[,<key3>] node tools/e2e_live.mjs
+
+  first, without sending anything (eth_call / eth_estimateGas only; keys or just addresses):
+  DRY_RUN=1 E2E_RPC_URL=... E2E_MANIFEST=deployments/11155111.json E2E_ADDRESSES=<addr1>,<addr2> node tools/e2e_live.mjs
+
+  optional: MAX_SPEND_ETH (default 0.01, value + fees over all accounts), E2E_MINTS (default 10),
+  E2E_MAX_BITS (default START_BITS + 6), E2E_MAX_FEE_GWEI (default 2), E2E_ANVIL=1 (local anvil only).
+  Exit code 0: all checks passed; 1: a check failed; 2: it could not run (configuration, budget, balance).
+
+What it does: reads the state and checks wiring and solvency; prices the plan and stops before the first
+transaction if it does not fit the cap or an account is short, naming the address and the missing amount; the
+accounts mine real locks and mint about ten tokens so that epoch 1 starts (it waits for blocks and for the
+level instead of mining above E2E_MAX_BITS); every mint is checked against the model; tokenURI, sealed and
+revealed, is decoded and compared with the JS generator byte for byte; revealMany and reveal; the seed
+formula; rent against the SPEC formulas; claim, a transfer and the claimable amount after it, claimMany; burn
+(TooFresh first, then PQ received = burnReward); a mint after the burn; the solvency views; then a table of
+checks with transaction hashes, gas used against the estimate, and the total ETH spent.
+Proved on the Sepolia fork with anvil keys: 176 checks, 16 transactions, 0.00137 ETH in total (0.001054 ETH of
+it mint value). On live Sepolia expect the same value and, at its gas prices of a few wei, fees far below the
+cap, but about 2.4 times the gas (section 4). Also proved: MAX_SPEND_ETH too low and an underfunded account
+both stop cleanly before anything is sent; missing keys and chain id 1 are refused. Fund fresh keys: the
+anvil dev keys are unusable on a public network (N-2).
+
+
+7. NOT TESTED
+-------------
+  - Nothing was sent on live Sepolia; the live run is yours to start (section 6).
+  - Live Sepolia gas for openPool and for swaps (no local node has those rules; the pool is not open there).
+  - Real wallets (MetaMask, Rabby, WalletConnect, mobile); the wallet was an injected test provider.
+  - Real block production: mempool competition, reorgs, slow or failing public RPCs during a flow.
+  - The site in app mode on chain id 1 (A3 was contract level, as asked), and Sweep.s.sol.
+  - Reveals through the EIP-2935 path (more than 256 blocks late) on a fork (N-3).
+  - Uniswap's interface and routing API listing the pool.
+  - The mid-run stop of e2e_live.mjs when fees rise above the cap after the plan was accepted.
+
+
+8. FILES
+--------
+  contracts/integration/tools/e2e_common.mjs   shared helpers (SPEC formulas, solver, reference renderer, report)
+  contracts/integration/tools/e2e_live.mjs     part B, for live Sepolia
+  contracts/integration/tools/e2e_gate.mjs     local anvil only: real mints up to the gate, with invariants
+  contracts/integration/tools/e2e_pool.mjs     local anvil only: opening, router swaps, buyback, credit, venue data
+  web/e2e/mirror.mjs                           app-mode build of the site in a scratch copy, for a fork
+  web/e2e/harness.mjs                          headless Chrome, test wallet, fork behind an https alias
+  web/e2e/a1_lifecycle.mjs, a2_gate_ui.mjs     the two site scenarios
+  web/src: state/tx.ts, lib/txGuard.ts, lib/creditApi.ts, lib/txOutcome.ts (+ test), lib/security.test.ts,
+           components/ui.tsx, pages/Mine.tsx, pages/Nft.tsx, pages/Collection.tsx; web/HARDENING.txt (one line)
+
+To repeat A2 on a fork (each anvil in its own terminal; work in a copy of contracts/integration so that the
+real deployments/ directory is not overwritten):
+  anvil --hardfork osaka --fork-url <sepolia rpc> --port 8546
+  DEPLOYER_PRIVATE_KEY=<anvil key 0> START_BITS=40 LAUNCH_BITS=40 MINT_START_DELAY=120     forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8546 --broadcast --slow
+  E2E_RPC_URL=http://127.0.0.1:8546 E2E_MANIFEST=deployments/11155111.json node tools/e2e_gate.mjs
+  node web/e2e/mirror.mjs --out <scratch dir> --manifest <that manifest> --rpc https://pq-fork.localhost
+  (in <scratch dir>/web) node scripts/serve-dist.mjs 4174
+  node web/e2e/a2_gate_ui.mjs --base http://127.0.0.1:4174/ --fork http://127.0.0.1:8546 --manifest <that manifest>
+  E2E_RPC_URL=http://127.0.0.1:8546 E2E_MANIFEST=<that manifest> node tools/e2e_pool.mjs
+A1 is the same with the live manifest, no deploy and web/e2e/a1_lifecycle.mjs; clear the forked delegations of
+dev accounts 0, 1 and 2 first (anvil_setCode <address> 0x) and leave account 3 as it is. The mainnet-fork
+round used E2E_TARGET=1016 for the gate script and E2E_OPEN=1 for the pool script. A public mainnet endpoint
+that does not serve old state stops a long-lived mainnet fork; use one that does.

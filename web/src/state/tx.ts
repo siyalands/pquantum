@@ -9,12 +9,14 @@
 // The button that started it shows "Checking…" in the same frame (state is set synchronously).
 
 import { useCallback, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useConfig, useConnection } from 'wagmi';
 import { getConnection, getPublicClient, switchChain, writeContract } from 'wagmi/actions';
 import { encodeFunctionData, formatEther, type Abi, type Address, type Hash, type Hex } from 'viem';
 import { explainError } from '../lib/errors';
 import { withHeadroom } from '../lib/math';
 import { guardTx } from '../lib/txGuard';
+import { creditedRent, simulationBlock } from '../lib/txOutcome';
 import { DEPLOYMENTS } from '../config/deployments';
 
 export type TxPhase = 'idle' | 'checking' | 'wallet' | 'pending' | 'success' | 'error';
@@ -28,7 +30,17 @@ export interface TxPreview {
   data: Hex;
   gas: string;
 }
-export interface TxState { phase: TxPhase; hash?: Hash; error?: string; note?: string; preview?: TxPreview }
+export interface TxState {
+  phase: TxPhase;
+  hash?: Hash;
+  error?: string;
+  note?: string;
+  preview?: TxPreview;
+  /** The transaction was included and reverted (as opposed to never sent). */
+  reverted?: boolean;
+  /** Rent the transaction credited instead of sending (the owner refused ETH); wei. */
+  credited?: bigint;
+}
 
 export interface TxRequest {
   chainId: number;
@@ -37,6 +49,13 @@ export interface TxRequest {
   functionName: string;
   args?: readonly unknown[];
   value?: bigint;
+  /**
+   * Simulate and estimate on the pending block (block number = newest + 1) instead of the newest one. A mint
+   * needs it: the collection allows one mint per block, and on the newest block's own number the simulation
+   * reverts with OneMintPerBlock whenever that block contains a mint, although the transaction can only land
+   * in a later block.
+   */
+  asNextBlock?: boolean;
   /** Turns the node's estimate into the gas limit; default +25 %. */
   gasPolicy?: (estimate: bigint) => { gas: bigint; note?: string };
   /** Extra checks right before sending; throw an Error with a plain message to stop. May return the totalMinted read for the mint guard. */
@@ -54,6 +73,7 @@ function argText(a: unknown): string {
 export function useTx() {
   const config = useConfig();
   const { address } = useConnection();
+  const qc = useQueryClient();
   const [state, setState] = useState<TxState>({ phase: 'idle' });
 
   const run = useCallback(
@@ -65,17 +85,17 @@ export function useTx() {
       setState({ phase: 'checking' });
       let hash: Hash | undefined;
       try {
-        guardTx({ chainId: req.chainId, address: req.address, functionName: req.functionName }, GUARD_DEPLOYMENTS, { targetOnly: true });
+        guardTx({ chainId: req.chainId, address: req.address, functionName: req.functionName, args: req.args ?? [] }, GUARD_DEPLOYMENTS, { targetOnly: true });
         if (getConnection(config).chainId !== req.chainId) await switchChain(config, { chainId: req.chainId });
         const pre = (await req.preflight?.()) || {};
         const value = req.value ?? 0n;
         const pc = getPublicClient(config, { chainId: req.chainId });
         if (!pc) throw new Error('No RPC client for this network.');
-        const call = { address: req.address, abi: req.abi, functionName: req.functionName, args: req.args ?? [], value, account: address } as const;
+        const call = { address: req.address, abi: req.abi, functionName: req.functionName, args: req.args ?? [], value, account: address, ...simulationBlock(req.asNextBlock) } as const;
         await pc.simulateContract(call as unknown as Parameters<typeof pc.simulateContract>[0]);
         const estimate = await pc.estimateContractGas(call as unknown as Parameters<typeof pc.estimateContractGas>[0]);
         const { gas, note } = req.gasPolicy ? req.gasPolicy(estimate) : { gas: withHeadroom(estimate), note: undefined };
-        guardTx({ chainId: req.chainId, address: req.address, functionName: req.functionName, value, gas }, GUARD_DEPLOYMENTS, { totalMinted: pre.totalMinted });
+        guardTx({ chainId: req.chainId, address: req.address, functionName: req.functionName, value, gas, args: req.args ?? [] }, GUARD_DEPLOYMENTS, { totalMinted: pre.totalMinted });
         const d = DEPLOYMENTS.find((x) => x.chainId === req.chainId)!;
         const data = encodeFunctionData({ abi: req.abi, functionName: req.functionName, args: req.args ?? [] } as Parameters<typeof encodeFunctionData>[0]);
         const preview: TxPreview = {
@@ -108,18 +128,22 @@ export function useTx() {
         } as unknown as Parameters<typeof writeContract>[1]);
         setState({ phase: 'pending', hash, note, preview });
         const receipt = await pc.waitForTransactionReceipt({ hash, pollingInterval: 3_000, timeout: 10 * 60_000 });
+        // Whatever was included changed the chain (or lost to something that did): the level, price and epoch on
+        // screen are refreshed now instead of at the next poll.
+        void qc.invalidateQueries({ queryKey: ['protocol', d.chainId, d.collection.address] });
         if (receipt.status !== 'success') {
-          setState({ phase: 'error', hash, error: 'The transaction was included but reverted. Nothing changed except the gas spent.' });
+          setState({ phase: 'error', hash, reverted: true, error: 'The transaction was included but reverted. Nothing changed except the gas spent.' });
           return { ok: false, hash };
         }
-        setState({ phase: 'success', hash, note });
+        const credited = creditedRent(receipt.logs, d.collection.address, d.collection.abi as Abi);
+        setState({ phase: 'success', hash, note, credited: credited > 0n ? credited : undefined });
         return { ok: true, hash };
       } catch (e) {
         setState({ phase: 'error', hash, error: explainError(e) });
         return { ok: false, hash };
       }
     },
-    [address, config],
+    [address, config, qc],
   );
 
   const reset = useCallback(() => setState({ phase: 'idle' }), []);

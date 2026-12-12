@@ -14,7 +14,7 @@ import { Empty, Notice, TxStatus } from '../components/ui';
 import { ConnectButton } from '../components/wallet';
 import { explainError } from '../lib/errors';
 import { parseTokenUri } from '../lib/metadata';
-import { findCreditApi } from '../lib/creditApi';
+import { findCreditApi, recipientProblem } from '../lib/creditApi';
 import { formatBits, formatEth, formatInt, formatPQ } from '../lib/format';
 
 export function Collection({ tab }: { tab: 'all' | 'mine' }) {
@@ -263,7 +263,7 @@ function MyTokens() {
             {revealTx.busy ? 'Revealing…' : `Reveal ${revealIds.length || ''} sealed`}
           </button>
         </div>
-        <TxStatus state={claimTx.state} success="Rent sent to the owner." />
+        <TxStatus state={claimTx.state} success="Rent sent to the owner." credited="Rent credited, not sent." />
         <TxStatus state={revealTx.state} success="Revealed." />
         {claimIds.length === 0 ? <p className="small muted" style={{ marginTop: 12 }}>Rent starts once the epoch after an NFT's epoch begins; nothing is claimable on this page yet.</p> : null}
       </div>
@@ -318,9 +318,24 @@ function CreditLine() {
     query: { enabled: !!api && !!address, refetchInterval: 60_000 },
   });
   const tx = useTx();
+  const txTo = useTx();
   const qc = useQueryClient();
+  const [to, setTo] = useState('');
   const amount = (credit.data as bigint | undefined) ?? 0n;
-  if (!api || !address || amount === 0n) return null;
+  // After a withdrawal the credit is zero; the line stays until the page is left so that its result can be read.
+  const done = tx.state.phase === 'success' || txTo.state.phase === 'success';
+  if (!api || !address || (amount === 0n && !done)) return null;
+  if (amount === 0n) {
+    return (
+      <div className="panel">
+        <div className="panel-head"><span className="label">Credited ETH</span><span className="small muted">nothing left to withdraw</span></div>
+        <TxStatus state={tx.state} success="Withdrawn." />
+        <TxStatus state={txTo.state} success="Withdrawn." />
+      </div>
+    );
+  }
+  const problem = to.trim() === '' ? null : recipientProblem(to, address, [d.collection.address, d.hook.address, d.token.address]);
+  const canSendTo = to.trim() !== '' && problem === null;
   return (
     <div className="panel">
       <div className="panel-head"><span className="label">Credited ETH</span><span className="small muted">rent that could not be paid out directly</span></div>
@@ -339,6 +354,28 @@ function CreditLine() {
         </button>
       </div>
       <TxStatus state={tx.state} success="Withdrawn." />
+      {api.withdrawTo ? (
+        <div className="stack" style={{ gap: 8, marginTop: 12 }}>
+          <label className="small muted" htmlFor="credit-to">
+            ETH was credited because this account refused it. If it still cannot receive ETH, send the credit to an address that can:
+          </label>
+          <div className="row">
+            <input id="credit-to" name="credit-to" type="text" inputMode="text" autoComplete="off" spellCheck={false} placeholder="0x…" value={to} onChange={(e) => setTo(e.target.value)} aria-invalid={problem !== null} aria-describedby={problem ? 'credit-to-problem' : undefined} style={{ flex: '1 1 26ch', minWidth: 0 }} />
+            <button
+              className="btn ghost"
+              disabled={!canSendTo || txTo.busy || tx.busy}
+              onClick={async () => {
+                const r = await txTo.run({ chainId: d.chainId, address: d.collection.address, abi: d.collection.abi as Abi, functionName: api.withdrawTo!, args: [to.trim()] });
+                if (r.ok) { setTo(''); void credit.refetch(); }
+              }}
+            >
+              {txTo.busy ? 'Withdrawing…' : 'Withdraw to this address'}
+            </button>
+          </div>
+          {problem ? <p className="small" id="credit-to-problem" role="alert">{problem}</p> : null}
+          <TxStatus state={txTo.state} success="Withdrawn." />
+        </div>
+      ) : null}
     </div>
   );
 }

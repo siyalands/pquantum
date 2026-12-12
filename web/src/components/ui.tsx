@@ -1,7 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useSite } from '../state/site';
 import { addressUrl, txUrl } from '../config/networks';
-import { shortAddr } from '../lib/format';
+import { formatEth, shortAddr } from '../lib/format';
+import { failureLabel } from '../lib/txOutcome';
 import type { TxState, TxPreview } from '../state/tx';
 
 // ---------------------------------------------------------------- brand mark
@@ -115,7 +116,12 @@ export function Empty({ title, children, action }: { title: string; children?: R
   );
 }
 
-export function TxStatus({ state, success }: { state: TxState; success?: ReactNode }) {
+/**
+ * `success` is the sentence for a transaction that did what was asked. When the receipt shows that rent was
+ * credited instead of sent (the owner's address refused the ETH), `credited` replaces it; without that prop the
+ * fact is appended.
+ */
+export function TxStatus({ state, success, credited }: { state: TxState; success?: ReactNode; credited?: ReactNode }) {
   if (state.phase === 'idle') return null;
   const live = (msg: ReactNode) => (
     <p className="status-line" role="status" aria-live="polite">
@@ -135,11 +141,17 @@ export function TxStatus({ state, success }: { state: TxState; success?: ReactNo
     case 'pending':
       return live(<>Sent: {state.hash ? <TxLink hash={state.hash} /> : null}. Waiting for the block…</>);
     case 'success':
-      return live(<>{success ?? 'Done.'} {state.hash ? <TxLink hash={state.hash} /> : null}</>);
+      return live(
+        <>
+          {state.credited && credited ? credited : (success ?? 'Done.')}{' '}
+          {state.credited ? <>{formatEth(state.credited)} could not be delivered to your address and was credited to it instead. Withdraw it under My NFTs. </> : null}
+          {state.hash ? <TxLink hash={state.hash} /> : null}
+        </>,
+      );
     case 'error':
       return (
         <p className="status-line" role="alert">
-          <b className="accent">Not sent.</b> {state.error} {state.hash ? <TxLink hash={state.hash} /> : null}
+          <b className="accent">{failureLabel(state)}</b> {state.error} {state.hash ? <TxLink hash={state.hash} /> : null}
         </p>
       );
   }

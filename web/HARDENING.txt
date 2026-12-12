@@ -179,7 +179,7 @@ Severity / finding / resolution
           during mining, during wallet flows and failover.
   Medium  Transactions were built from RPC data without independent checks. Added src/lib/txGuard.ts (tested):
           target and chain only from the bundled manifest; allowlist of functions (mint, reveal(Many), claim(Many),
-          burn, withdrawOwed, openPool); mint value must equal the price formula for totalMinted + 1; every other
+          burn, withdrawOwed, withdrawOwedTo with a checked receiver, openPool); mint value must equal the price formula for totalMinted + 1; every other
           call carries no ETH; gas capped at 16,777,216. Then simulateContract, a preview of target, network, call,
           value, gas and calldata painted before the wallet opens, and right before sending the wallet's own chain
           id and account are checked again. No eth_sign, personal_sign, typed data, approve or setApprovalForAll

@@ -17,11 +17,15 @@ export interface GuardRequest {
   functionName: string;
   value?: bigint;
   gas?: bigint;
+  args?: readonly unknown[];
 }
 
-/** Functions the site may send, per contract. Withdraw names cover the planned pull-payment ledger (ABI-detected). */
+/**
+ * Functions the site may send, per contract. Withdraw names cover the pull-payment ledger (ABI-detected);
+ * withdrawOwedTo is the only one that names a receiver, and the guard checks that argument.
+ */
 export const ALLOWED_FUNCTIONS = {
-  collection: ['mint', 'reveal', 'revealMany', 'claim', 'claimMany', 'burn', 'withdraw', 'withdrawOwed', 'withdrawCredit', 'withdrawCredited', 'withdrawPayments'],
+  collection: ['mint', 'reveal', 'revealMany', 'claim', 'claimMany', 'burn', 'withdraw', 'withdrawOwed', 'withdrawOwedTo', 'withdrawCredit', 'withdrawCredited', 'withdrawPayments'],
   hook: ['openPool'],
 } as const;
 
@@ -36,6 +40,12 @@ export function guardTx(req: GuardRequest, deployments: GuardDeployment[], o: { 
   const which = eq(req.address, d.collection) ? 'collection' : eq(req.address, d.hook) ? 'hook' : null;
   if (!which) throw new TxGuardError('Refusing to send: the target is not a PQuantum contract from the deployment manifest.');
   if (!(ALLOWED_FUNCTIONS[which] as readonly string[]).includes(req.functionName)) throw new TxGuardError(`Refusing to send: ${req.functionName} is not an action this site offers.`);
+  if (/^withdraw.*To$/.test(req.functionName)) {
+    const args = req.args ?? [];
+    const to = args[0];
+    if (args.length !== 1 || typeof to !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(to) || /^0x0{40}$/.test(to)) throw new TxGuardError('Refusing to send: the receiving address is not a valid address.');
+    if (eq(to, d.collection) || eq(to, d.hook)) throw new TxGuardError('Refusing to send: the receiver is a PQuantum contract.');
+  }
   if (o.targetOnly) return;
   const value = req.value ?? 0n;
   if (value < 0n) throw new TxGuardError('Refusing to send: negative value.');
