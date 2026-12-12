@@ -123,6 +123,35 @@ describe('SPEC 15: fee decay, cap, pool maths', () => {
     expect(got).toEqual([5000, 4925, 4100, 3875, 3200, 2750, 2300, 1625, 1400, 575, 500, 500]);
     expect(M.feeAt(5, 0)).toBe(500);
   });
+  it('chain time follows the block, not the visitor\'s clock', () => {
+    const block = 1_800_000_000; // timestamp of the newest block read
+    for (const skew of [-86_400, -50, -1, 0, 1, 50, 86_400]) {
+      const observed = block + 3 + skew; // local clock when the block was read
+      expect(M.chainTime(block, observed, observed)).toBe(block);
+      expect(M.chainTime(block, observed, observed + 10)).toBe(block + 10);
+      expect(M.chainTime(block, observed, observed + 0.9)).toBe(block);
+    }
+    // clamped: never before the block, never more than MAX_PROJECTION after it
+    expect(M.chainTime(block, 500, 400)).toBe(block);
+    expect(M.chainTime(block, 500, 500 + 10 * M.MAX_PROJECTION)).toBe(block + M.MAX_PROJECTION);
+    expect(M.chainTime(block, Number.NaN, 500)).toBe(block);
+    // no block yet: the local clock
+    expect(M.chainTime(null, 0, 1234.7)).toBe(1234);
+  });
+  it('launch fee display: E2E defect D-7 (clock 50 s slow, 10 s after the opening)', () => {
+    const since = 1_800_000_000;
+    const block = since + 10; // the newest block is 10 s after the opening
+    const localAtRead = block - 50; // the visitor's clock is 50 s slow
+    // the old rule trusted the local clock: before the opening, 50 %
+    expect(M.feeAt(localAtRead, since)).toBe(5000);
+    // chain time: what the hook charges in that block, and 3 s later
+    expect(M.feeAt(M.chainTime(block, localAtRead, localAtRead), since)).toBe(M.feeAt(block, since));
+    expect(M.feeAt(block, since)).toBe(4250);
+    expect(M.feeAt(M.chainTime(block, localAtRead, localAtRead + 3), since)).toBe(4025);
+    // the same with a clock 50 s fast, and the end of the window
+    expect(M.feeAt(M.chainTime(block, block + 50, block + 50), since)).toBe(4250);
+    expect(M.feeAt(M.chainTime(block, localAtRead, localAtRead + 50), since)).toBe(500);
+  });
   it('INIT_SQRT_PRICE_X96 gives the launch price back', () => {
     const sqrt = 0x1bf36ae31d6e461e24ca4ec9691n;
     const w = M.weiPerToken(sqrt);

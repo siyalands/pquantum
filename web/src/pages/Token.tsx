@@ -29,7 +29,7 @@ function TokenPage() {
   const gate = d.tradingOpensAt;
   const depth = data && data.launched ? M.poolDepth(data.launchLiquidity, data.sqrtPriceX96) : null;
   const price = data && data.launched ? M.weiPerToken(data.sqrtPriceX96) : null;
-  const inDecay = data && live && data.launched && live.t < data.tradingSince + d.manifest.constants.decayWindowSeconds;
+  const inDecay = data && live && data.launched && live.feeT < data.tradingSince + d.manifest.constants.decayWindowSeconds;
   const capLive = data && data.launched ? M.capAt(data.launchLiquidity, data.sqrtPriceX96, BigInt(d.manifest.constants.capDivisor)) : 0n;
 
   return (
@@ -92,7 +92,7 @@ function TokenPage() {
                 <dt>ETH in the pool</dt><dd>{formatEthShort(depth.eth)} <span className="muted">(approximate)</span></dd>
                 <dt>PQ in the pool</dt><dd>{formatPQ(depth.token, 2)} <span className="muted">(approximate)</span></dd>
                 <dt>Trade fee</dt>
-                <dd>{formatBps(live.fee)}{inDecay ? <> · launch decay ends in {formatClock(data.tradingSince + d.manifest.constants.decayWindowSeconds - live.t)}</> : null}</dd>
+                <dd>{formatBps(live.fee)}{inDecay ? <> · launch decay ends in {formatClock(data.tradingSince + d.manifest.constants.decayWindowSeconds - live.feeT)}</> : null}</dd>
               </dl>
               <p className="small muted" style={{ marginTop: 12 }}>
                 The fee is taken in ETH by the hook: {formatBps(d.manifest.constants.decayStartBps)} at the opening, falling linearly to {formatBps(d.manifest.constants.feeBps)} over {d.manifest.constants.decayWindowSeconds} s.

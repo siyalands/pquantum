@@ -28,6 +28,7 @@ file wins. Section 24 lists every deviation.
 | 4 | core L-3 | Rent that cannot be delivered to the owner is credited instead of reverting the call: `owed`, `totalOwed`, `withdrawOwed`, `withdrawOwedTo`, events `RentDeferred`, `OwedWithdrawn`; the invariant counts the credits | 11.3, 11.5, 11.6, 12, 17.1 |
 | 5 | market L-2, L-3, I-6 | Deploy script: `MINT_START` required on chain id 1; a post-broadcast verification against chain state (`verify()`); the CREATE2 front-run failure mode documented | 27.3, 27.4, 27.5 |
 | 6 | core M-1, market L-1, market L-4 | Accepted by the owner, documented with the reviewers' numbers | 22.1 |
+| 7 | owner decision | No minimum lead time for `MINT_START`. The earlier wording ("at least 24 h after the contracts and the miner are public", and the deploy script's warning) is withdrawn: the owner chooses `MINT_START` and announces it together with the addresses. The deploy script requires it explicitly on chain id 1 and requires it to lie in the future, nothing more. No contract changed | 26.2, 27.3 |
 
 Built from `docs/PLAN.md`, `docs/REFERENCE.md`, the A5 simulation report, `miner/BENCHMARK.md`, `curves/`
 and the owner's decisions (curve per lock, one difficulty controller, no owner, delayed seed, reference
@@ -52,7 +53,7 @@ argued):
 | Collection implementation | `contracts/core` | v1.2: 249 tests green, including the reviewers' PoCs as regression tests; gas in section 20.1 |
 | Token and hook implementation | `contracts/market` | v1.2: 106 local and 104 mainnet-fork tests green; gas in section 20.3 |
 | Renderer ("Terminal" art) | `contracts/core/src/Renderer.sol`, reference `art/terminal/generator.js` | `tokenURI` byte-identical to the JS reference on 864 vectors (the 733 non-fallback vectors of v1.1 unchanged to the byte); 22 tests; size and gas in sections 16.6 and 20.4 |
-| The real contracts together | `contracts/integration` | v1.2: 71 local tests (two variants, 8 of them invariants), 30 on a mainnet fork, 30 on a Sepolia fork, all green; `docs/INTEGRATION_REPORT.txt` describes the v1.1 pass |
+| The real contracts together | `contracts/integration` | v1.2: 71 local tests (two variants, 8 of them invariants), 30 on a mainnet fork, 30 on a Sepolia fork, all green; `docs/INTEGRATION_REPORT.txt` has the current counts and gas |
 | TOKEN outstanding at the opening (v1.1) | `sim/pregate_burn.py`, `sim/results/v8_pregate_burn.md` | section 21.6 |
 | Buyback queue and cap (v1.1) | `sim/buyback_queue.py`, `sim/results/v9_buyback_queue.md` | section 21.7 |
 
@@ -2232,9 +2233,11 @@ Still not verified:
 - **Glamsterdam gas rules.** Forge executes the current mainnet rules. The repriced figures quoted in
   sections 15.3 and 20.1 are the market reviewer's (simulation and Sepolia), not re-measured here. v1.2
   removes every dependence of the contracts on them.
-- **Deployment procedure** of section 27: executed by `contracts/integration` on a local chain (broadcast),
-  and simulated against forks of Sepolia and mainnet with the real PoolManager and WETH; never sent to a
-  public network. The Sepolia PoolManager and WETH addresses were read from the Uniswap deployments pages
+- **Deployment procedure** of section 27: executed by `contracts/integration` on a local chain, broadcast
+  to Sepolia with the testnet variants (`verify()` passed), and rehearsed on a local fork of mainnet with
+  the real PoolManager and WETH (dry run, broadcast, `verify()`, the front-run failure and its recovery;
+  `docs/MAINNET_RUNBOOK.txt`); never sent to mainnet. Sending through a private transaction endpoint has
+  not been rehearsed. The Sepolia PoolManager and WETH addresses were read from the Uniswap deployments pages
   on 2026-12-11 and exercised on the fork (27.6).
 - **Uniswap's Universal Router / V4Router and Quoter** against this hook (tests use a minimal router).
   Exact-output quoting with hook deltas must be checked with the router the site uses before launch.
@@ -2261,8 +2264,11 @@ Still not verified:
 - **Reference unknowns** listed in `docs/REFERENCE.md` section 10 remain unknown; each one touching this
   design is resolved explicitly in section 24.
 - The 217 primes were re-read from `curves/table.json`; the full independent re-verification of that table
-  (`verify.py --minimal` above 80 bits) was not completed by its author, but only primality and shape of
-  `p` matter now, and those are checked by the fast path and by a contract test.
+  (`verify.py --minimal` above 80 bits) was not completed by its author. On 2026-12-12 it was run for
+  levels 81–90, 128, 160 and 247 only (all pass); levels 91–127, 129–159, 161–246 and 248–256 remain
+  un-recounted, and the full run (about 13 CPU-hours) is a pre-launch gate of `docs/MAINNET_RUNBOOK.txt`.
+  Only primality and shape of `p` matter now, and those are checked for all 217 levels by the fast path
+  and by a contract test.
 - **The renderer** (section 16) is compared with its JS reference byte for byte, and its SVG was rasterised
   with headless Chrome only. How marketplaces and wallets rasterise it (fonts, the one blur filter of the
   Glow effect) was not checked on any of them; it has had no external review.
@@ -2301,7 +2307,8 @@ Still open from v1:
    hash. The approved art has one tier at 0.5 % (Spectrum, section 16.2), the obvious target for a builder;
    whether that is valuable enough to matter is the owner's call before mainnet.
 2. **Deployment parameters:** `PROJECT` address (a multisig; it can never be changed and must be able to
-   receive ETH), `MINT_START` (at least 24 h after the contracts and the miner are public). (Names and
+   receive ETH), `MINT_START` (the owner chooses it and announces it together with the addresses; it only has
+   to lie in the future when the contracts are deployed). (Names and
    symbols are decided: section 3.4.)
 3. **START_BITS = 54 and LAUNCH_BITS = 86.** Both rest on one machine's benchmark and on simulated crowds
    (21.3, 21.4). The miner measured 7 s mean for 54 bits on one quiet M6 core, the low end of the 8–11 s
@@ -2322,9 +2329,10 @@ Still open from v1:
 ## 27. Deployment procedure
 
 This procedure is implemented in `contracts/integration` (`src/Deployer.sol`, `script/Deploy.s.sol`): one
-script for a local anvil, Sepolia and mainnet, with a dry-run mode. It has been executed on a local chain
-and simulated against forks of Sepolia and mainnet; it has not been sent to any public network.
-`docs/INTEGRATION_REPORT.txt` has the exact commands.
+script for a local anvil, Sepolia and mainnet, with a dry-run mode. It has been executed on a local chain,
+broadcast to Sepolia (`contracts/integration/deployments/11155111.json`, `verify()` passed) and rehearsed
+against local forks of mainnet; it has never been sent to mainnet. `docs/INTEGRATION_REPORT.txt` has the
+commands for the test networks, `docs/MAINNET_RUNBOOK.txt` the checklist for the mainnet deployment.
 
 ### 27.1 Before any deployment
 
@@ -2388,7 +2396,9 @@ There is no step after 6: no `launch`, no ETH from the deployer, no ownership to
 **`MINT_START` (v1.2).** On chain id 1 the script refuses to run unless `MINT_START` is set explicitly (a
 unix time) and refuses `MINT_START_DELAY`; there is no default. A silent "now + 1 h" would be wrong for a
 launch, and if the broadcast were delayed past it the `Collection` constructor would revert after `Hook`
-and `Token` had been paid for. The script prints a warning when the value is less than 24 h ahead (26.2).
+and `Token` had been paid for. The value must be later than the time of the block the script runs on (a past
+value would open minting at once; the `Collection` constructor refuses it too). Nothing else is required of
+it: the owner chooses `MINT_START` and announces it together with the addresses (26.2).
 On Sepolia and anvil the default stays now + `MINT_START_DELAY` (3600 s).
 
 If any transaction fails or is replaced, **stop**: the nonces no longer match the predictions. Start again

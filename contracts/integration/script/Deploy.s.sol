@@ -25,9 +25,11 @@ import {Script, console2} from "forge-std/Script.sol";
 ///                                 it must be given)
 ///           SWEEPER               testnet variants only: the address that may sweep (default: the deployer)
 ///           MINT_START            unix time at which minting opens. REQUIRED on chain id 1: there is no default
-///                                 there, the script stops without it (SPEC 26.2 asks for at least 24 h after
-///                                 the addresses are published; less than that prints a warning). On the other
-///                                 chains the default is now + MINT_START_DELAY
+///                                 there, the script stops without it, and it must be later than the time of
+///                                 the block the script runs on (a past value would open minting at once; the
+///                                 Collection constructor refuses it as well). The owner chooses the value and
+///                                 announces it together with the addresses. On the other chains the default
+///                                 is now + MINT_START_DELAY
 ///           MINT_START_DELAY      seconds, default 3600; testnets and anvil only, and only when MINT_START is
 ///                                 not set
 ///           START_BITS            default 54 (SPEC 3.1)
@@ -93,6 +95,8 @@ contract Deploy is Script, Deployer {
             require(vm.envExists("MINT_START"), "chain id 1: MINT_START must be set explicitly (unix time)");
             require(!vm.envExists("MINT_START_DELAY"), "chain id 1: MINT_START_DELAY is not accepted, set MINT_START");
             cfg.mintStart = uint64(vm.envUint("MINT_START"));
+            require(cfg.mintStart == vm.envUint("MINT_START"), "chain id 1: MINT_START does not fit 64 bits");
+            require(cfg.mintStart > block.timestamp, "chain id 1: MINT_START must be in the future (unix time)");
         } else {
             cfg.mintStart =
                 uint64(vm.envOr("MINT_START", block.timestamp + vm.envOr("MINT_START_DELAY", uint256(3600))));
@@ -147,13 +151,7 @@ contract Deploy is Script, Deployer {
         console2.log("predicted token   ", p.token);
         console2.log("predicted collection", p.collection);
         console2.log("MINT_START        ", cfg.mintStart);
-        if (cfg.mintStart < block.timestamp + 24 hours) {
-            console2.log(
-                chain == CHAIN_MAINNET
-                    ? "WARNING            MINT_START is less than 24 h away (SPEC 26.2 asks for at least 24 h after publication)"
-                    : "note               MINT_START is less than 24 h away (fine on a testnet)"
-            );
-        }
+        console2.log("  seconds from now", cfg.mintStart > block.timestamp ? cfg.mintStart - block.timestamp : 0);
         if (!dryRun) {
             console2.log("NOTE (SPEC 27.4)   the hook is created through the public CREATE2 factory. If somebody sends the");
             console2.log("                   same bytes first, the identical hook appears at the predicted address, this");

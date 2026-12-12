@@ -1,0 +1,422 @@
+PQuantum - MAINNET LAUNCH RUNBOOK
+================================
+Written 2026-12-12 for SPEC v1.2. Read it once in full before deployment day; on the day follow it top to
+bottom and tick every line. Sections 3 to 6 were executed literally on 2026-12-12 against a local anvil fork
+of mainnet (block 26,613,025, anvil 1.5.1 --hardfork osaka, published anvil dev keys, nothing sent to any
+public network); where a line says "rehearsed" the output quoted is what that run printed. Lines marked
+"NOT rehearsed" could not be exercised on a fork and need extra care.
+
+All commands are run from the repository root unless a `cd` says otherwise. <...> is a value you fill in.
+Never paste a private key into a file, a chat or a command that is logged; export it in the shell that runs
+the broadcast and close that shell afterwards.
+
+Contents
+  1. What can never be changed
+  2. Prerequisites (tools, deployer, funding, endpoint, gates)
+  3. Build and test on the day
+  4. Dry run
+  5. Broadcast
+  6. verify()
+  7. Publish the addresses
+  8. Failure modes
+  9. Go / no-go list
+
+
+1. WHAT CAN NEVER BE CHANGED
+----------------------------
+Once transaction 5 (Collection) is mined there is no owner, no admin, no proxy, no setter and no pause.
+Fixed for ever:
+  - PROJECT, the address that receives 25 % of the hook's income. It must be able to receive ETH. If it
+    cannot, that share is locked for ever.
+  - MINT_START, START_BITS (54), LAUNCH_BITS (86).
+  - Names and symbols: PQuantum / PQ (ERC-20), PQuantum / PQUANTUM (ERC-721).
+  - The renderer (the art and the metadata text), the prime table, the price and rent schedule, the gate at
+    1,016 mints, LAUNCH_PRICE, the 5 % fee and its 60 s launch decay, the buyback rule (cap 1/125 of the
+    pool's ETH, 1 % price limit), the 5 % royalty paid to the hook.
+  - The pool's liquidity: it belongs to the hook and cannot be removed by anyone.
+  - Every address: PoolManager, WETH, Primes, Renderer, Hook, Token, Collection.
+A wrong deployment cannot be repaired. It can only be abandoned, and only while nobody has minted: after
+MINT_START the contracts take mints whether or not the project points at them.
+
+
+2. PREREQUISITES
+----------------
+2.1 Tools (versions of the rehearsal): foundry 1.5.1 (forge, cast, anvil), node with `npm install` done in
+    web/, python3. `forge --version`, `cast --version`.
+
+2.2 Deployer account D. A fresh key used for nothing else, nonce 0, no code (`cast nonce`, `cast code` must
+    print 0 and 0x). From the first transaction until verify() has passed, send nothing else from D.
+    DO NOT use an anvil dev key or any published key: those addresses carry EIP-7702 delegations on
+    mainnet that sweep or refuse ETH.
+
+2.3 PROJECT address. Decided by the owner, final. Check on mainnet that it receives a plain ETH transfer
+    (the script simulates one; a contract wallet must be confirmed on the real chain).
+
+2.4 Which gas rules does mainnet run on the day? Sepolia has run the Glamsterdam repricing (EIP-8037,
+    EIP-8038) since 2026-10-06; on 2026-12-12 mainnet had not scheduled it.
+        cast rpc eth_config --rpc-url <mainnet rpc>        # "next" names a scheduled fork, if any
+        cast block latest --rpc-url <mainnet rpc>          # gasLimit (60,000,000 on 2026-12-12), baseFeePerGas
+    The contracts are the same under both rule sets. Only gas, and so funding, differs.
+
+2.5 Funding of D. Gas of the five transactions:
+
+                          today's rules (measured,          after the repricing (estimate from the
+                          rehearsal, gas used / forge's     Sepolia broadcast of 2026-12-12; mainnet
+                          gas limit)                        variants are slightly smaller)
+      1 Primes             1,520,956 /  1,977,242           about 10.9 M
+      2 Renderer           2,216,605 /  2,881,586           15.7 M  (Sepolia: 15,665,503 used)
+      3 Hook (CREATE2)     3,957,837 /  5,466,761           about 28 M  (Sepolia TestnetHook: 31,465,300
+                                                            used, limit 46,954,930)
+      4 Token              1,303,575 /  1,694,647           8.8 M  (Sepolia: 8,841,719)
+      5 Collection         3,518,599 /  4,574,178           about 24.5 M  (Sepolia TestnetCollection:
+                                                            24,966,271 used, limit 35,845,850)
+      total               12,517,572 / 16,594,414           about 88 M used, about 130 M of gas limits
+
+    Block gas limit. Today every transaction is far below the 16,777,216 per-transaction cap (EIP-7825)
+    and below a tenth of a 60 M block. After the repricing the hook and the collection transactions exceed
+    16.7 M in total gas (allowed: the cap then applies to execution gas only), and the hook transaction
+    with forge's headroom asks for 40 to 47 M, most of one 60 M block. It can only be included in a block
+    that is nearly empty otherwise, so allow several blocks per transaction and do not deploy while blocks
+    are full. If the block gas limit on the day is below the hook transaction's gas limit, STOP: the
+    deployment cannot be sent as it is.
+
+    ETH needed = gas x gas price. "Cost" is what a clean run burns; "fund D with" is twice that and covers
+    forge's 30 to 50 % gas-limit headroom, a rising base fee and one lost hook race (section 8.1).
+
+      gas price    today's rules, 12.5 M gas         after the repricing, 88 M gas
+      (gwei)       cost        fund D with           cost        fund D with
+        0.1        0.00125     0.0025                0.0088      0.018
+        0.5        0.0063      0.013                 0.044       0.088
+        1          0.0125      0.025                 0.088       0.18
+        2          0.025       0.05                  0.176       0.35
+        5          0.063       0.125                 0.44        0.88
+       10          0.125       0.25                  0.88        1.76
+       20          0.25        0.5                   1.76        3.5
+    Observed 2026-12-12: base fee 0.058 gwei; forge planned with 0.127 gwei and asked for
+    0.00211 ETH (16,594,414 gas of limits). The broadcast prints "Estimated amount required" before it
+    sends: D must hold at least that. What is left over stays in D and can be moved out after verify().
+
+2.6 Endpoint for the broadcast. The hook is created by a call to the public CREATE2 factory with
+    `salt ++ initCode`. Anyone who sees that transaction in the public mempool can send the same bytes
+    first; the deployer's transaction then fails and burns its whole gas limit (section 8.1). Therefore:
+      - send the broadcast through a PRIVATE transaction endpoint (one that forwards to block builders and
+        does not publish to the public mempool), and keep --slow;
+      - use an ordinary, reliable endpoint for the dry run and for verify() (reads only).
+    NOT rehearsed: a private endpoint cannot be exercised on a fork. Before the day, check with the
+    provider's documentation (a) that it accepts contract creations of this size (19 kB of calldata for
+    the hook) and transactions with a gas limit as high as section 2.5 says, (b) how long inclusion can
+    take, and (c) that it answers the reads forge makes (nonce, gas estimate, receipts). A private
+    transaction can wait many blocks. If forge gives up waiting for a receipt, go to section 8.3: never
+    simply start again.
+
+2.7 Pre-launch gates that take time (do them days before):
+      a. Curve table re-verification, section 9 item G-3 (about 13 CPU-hours).
+      b. Repository history clean-up (personal data), then freeze the commit that will be deployed.
+      c. The owner decisions of section 9.
+
+
+3. BUILD AND TEST ON THE DAY
+----------------------------
+Use the frozen commit, a clean checkout, no local edits (`git status` prints nothing).
+
+    cd contracts/core        && forge build && forge test
+    cd ../market             && forge build && forge test
+    cd ../integration        && forge build && forge test --no-match-contract Fork
+    tools/fork-test.sh mainnet               # real PoolManager and WETH9 through a local fork; reads only
+
+Expected on 2026-12-12: core 249 passed; market 106 passed, 2 skipped (210 with
+MAINNET_RPC_URL set); integration 71 passed locally, 30 on the mainnet fork. Any failure: NO-GO.
+forge may warn about "artifacts built from source files that no longer exist" in contracts/integration;
+that is about two deleted helper files and is harmless. Do not run `forge clean` in core or market after
+the tests: the deployment must use the artifacts the tests ran on.
+Order matters: core and market are built first, integration reads their artifacts and never recompiles
+the contracts.
+
+
+4. DRY RUN
+----------
+Nothing is sent and no key is needed. Run it against mainnet itself (reads only).
+
+    cd contracts/integration
+    DRY_RUN=true \
+    DEPLOYER=<address of D> \
+    PROJECT=<project address> \
+    MINT_START=<unix time> \
+      forge script script/Deploy.s.sol --rpc-url <mainnet rpc>
+
+Variables. DRY_RUN=true; DEPLOYER (address only); PROJECT (required on chain id 1); MINT_START (required
+on chain id 1, unix seconds, must be later than the newest block's time; `date -u -r <unix time>` on macOS
+or `date -u -d @<unix time>` on Linux shows it as a date). Leave START_BITS, LAUNCH_BITS, PRIMES, RENDERER,
+SWEEPER, MINT_START_DELAY and PLACEHOLDER_RENDERER unset: the defaults are 54 / 86, and the last three are
+refused or meaningless on chain id 1.
+
+It stops at once, having sent nothing, with one of (rehearsed):
+    chain id 1: MINT_START must be set explicitly (unix time)
+    chain id 1: MINT_START must be in the future (unix time)
+    chain id 1: MINT_START_DELAY is not accepted, set MINT_START
+    chain id 1: the placeholder renderer is for testnets only
+    CheckFailed("config: ...")              PoolManager / WETH / CREATE2 factory without code, PROJECT zero
+
+A good run takes about 45 s and prints (rehearsed; addresses are those of the rehearsal):
+    chain id           1
+    mode               DRY RUN (nothing is sent)
+    contracts          OWNERLESS (mainnet)          must not say "testnet variants"
+    renderer           Renderer (the art)           must not say PLACEHOLDER
+    deployer           <D>
+    first nonce        0 for a fresh D
+    predicted hook     0x...ACC                     the last 14 bits are the hook's permissions (0x2ACC)
+    hook salt          <number>
+    predicted token / predicted collection
+    MINT_START         <the value you gave>
+      seconds from now <check it is what you mean>
+    checklist 27.5     passed on the local simulation
+    Primes / Renderer (kind Renderer, code size 9994, vectors checked 15) / Hook / Token / Collection
+    manifest           deployments/1.dry-run.json
+
+What the lines mean. The script has simulated all five transactions on top of mainnet state and run the
+whole checklist of SPEC 27.5 on the result: code equal to the tested artifacts, no admin selectors, wiring,
+external addresses (PoolManager code hash, WETH, EIP-2935 history contract), parameters, empty initial
+state, PROJECT receives ETH, and a mint before MINT_START reverts NotStarted and for no other reason.
+"vectors checked 15" means the simulated renderer returned the same tokenURI as the JS reference for the
+15 sample tokens. If the checklist line is missing the run failed: read the CheckFailed text, NO-GO.
+
+Write down the predicted Hook, Token and Collection addresses. They depend only on D, D's nonce, PROJECT
+and the build; MINT_START changes only the Collection's contents. The broadcast must print the same three.
+deployments/1.dry-run.json is git-ignored and never reaches the site.
+
+Optional but recommended once before the day: the full rehearsal with a broadcast to a LOCAL fork, in a
+scratch copy of contracts/ so that no deployments/1.json appears in the repository (the site build picks
+that file up):
+    anvil --fork-url <mainnet rpc> --hardfork osaka --port 8655
+    # copy contracts/core/{out,data,test/fixtures,lib/forge-std}, contracts/market/out and
+    # contracts/integration/{src,script,out,foundry.toml} plus an empty deployments/ into a scratch folder
+    # with the same layout, then run sections 5 and 6 there with --rpc-url http://127.0.0.1:8655 and a
+    # throwaway key funded with `cast rpc anvil_setBalance <address> 0x56BC75E2D63100000`.
+    # With anvil's own dev accounts instead: they have code on mainnet (EIP-7702 delegations) and a nonce
+    # in the thousands; clear the code of the deployer and of PROJECT first
+    # (`cast rpc anvil_setCode <address> 0x`), as the rehearsal did. Stop anvil afterwards.
+An anvil fork executes today's gas rules only; it cannot show post-repricing gas. A dry run prints no gas
+estimate at all; the figures of 2.5 come from the broadcast on the fork.
+
+
+5. BROADCAST
+------------
+Only after section 4 passed with the final values, D is funded (2.5) and the go / no-go list is all "go".
+
+    cd contracts/integration
+    export DEPLOYER_PRIVATE_KEY=<key of D>           # typed into this shell only
+    PROJECT=<project address> \
+    MINT_START=<unix time, the same as in the dry run> \
+    CONFIRM_MAINNET="PQuantum mainnet" \
+      forge script script/Deploy.s.sol --rpc-url <private transaction endpoint> --broadcast --slow
+
+Do not set DRY_RUN or DEPLOYER. Without CONFIRM_MAINNET (exactly that phrase) the script stops with
+"chain id 1: set CONFIRM_MAINNET to send" (rehearsed). --slow sends each transaction only after the
+previous one is mined; the procedure depends on it.
+
+forge first simulates everything again and prints the same block as the dry run with mode "broadcast", the
+front-run note of SPEC 27.4, "checklist 27.5 passed on the local simulation", "manifest deployments/1.json",
+and then:
+    Estimated gas price / Estimated total gas used for script / Estimated amount required
+    ... one block per transaction with its hash ...
+    ONCHAIN EXECUTION COMPLETE & SUCCESSFUL.
+Compare the three predicted addresses with the dry run before the first transaction confirms; if they
+differ (another nonce, another PROJECT, another build), press Ctrl-C and go to 8.3.
+The rehearsal took 43 s on a local fork (automatic blocks); on mainnet expect a few minutes, more through
+a private endpoint.
+
+IMPORTANT: "passed on the local simulation" and deployments/1.json are written BEFORE the transactions are
+sent. Neither proves anything about the chain. Only section 6 does.
+
+When it has finished: `unset DEPLOYER_PRIVATE_KEY`, close the shell. The key has no power over the
+contracts; it only holds the leftover ETH.
+
+
+6. verify()
+-----------
+Always, after every broadcast, against an ordinary endpoint (reads only, no key, no --broadcast):
+
+    cd contracts/integration
+    forge script script/Deploy.s.sol --sig "verify()" --rpc-url <mainnet rpc>
+
+Good output (rehearsed, about 30 s):
+    chain id           1
+    manifest           deployments/1.json
+    block              <number>
+    Hook / Token / Collection
+    checklist 27.5     passed against chain state
+    written            deployments/1.verified.json
+
+What it proves: every address of the manifest has code; the hook sits at the CREATE2 address of the init
+code rebuilt from THIS checkout's artifact and the manifest's arguments and salt (so it is that code with
+those arguments, whoever sent it); Token and Collection are D's CREATE addresses at the planned nonces; the
+artifacts of this checkout are the ones the manifest was written from; and the whole checklist 27.5 holds
+on chain. ETH that somebody sent to the hook meanwhile does not fail it (rehearsed with 1 wei).
+Any "CheckFailed(...)" or "verify: ..." line: the deployment is NOT verified. Do not publish; section 8.4.
+If it prints "MINT_START has passed", the fresh-state checks were skipped: verify() was run too late to
+prove the initial state.
+
+Then, by hand:
+  - Checklist point 7 (lock derivation): `cast call <collection> "lockOf(address,uint16,uint64,uint64)
+    (uint256,uint256,uint256,uint256,uint256,uint256)" <miner> 54 0 <counter>` must equal the miner
+    library's derivation for chain id 1 and this collection address, for three inputs. No tool does this
+    for chain id 1 yet (tools/e2e_live.mjs refuses mainnet on purpose). The practical proof is the site:
+    section 7 step 5.
+  - Explorer source verification of the five contracts (two compilers: core solc 0.8.35 / osaka / 200 runs
+    / via-IR; market solc 0.8.26 / cancun / 44,444,444 runs / via-IR; the hook is a CREATE2 child of
+    0x4e59b44847b379578588920cA78FbF26c0B4956C). NOT rehearsed, never attempted on any network.
+  - Commit deployments/1.json, deployments/1.verified.json and the broadcast record
+    (contracts/integration/broadcast/ is git-ignored; keep a copy of broadcast/Deploy.s.sol/1/).
+
+
+7. PUBLISH THE ADDRESSES
+------------------------
+Only after verify() has passed. Nothing below can be done before deployments/1.json exists.
+
+  1. ABIs (unchanged unless the contracts changed):   cd contracts/integration && python3 tools/export_abi.py
+  2. The site reads contracts/integration/deployments/1.json by itself: `npm run sync` (run by every build)
+     copies it to web/src/generated/deployments/ and web/public/deployments/ and regenerates
+     web/public/llms.txt and llms-full.txt from the manifests and ABIs, checked against docs/SPEC.md. A
+     manifest whose constants are not the SPEC's (START_BITS 54, gate 1016, fee 500, ...) stops the build.
+  3. Build and test the full site locally:
+         cd web
+         npm test
+         VITE_SITE_MODE=app VITE_DEFAULT_CHAIN_ID=1 npm run build
+     Rehearsed with the rehearsal manifest: the build passes, dist/deployments/1.json exists, llms.txt
+     lists "Ethereum (chain id 1): deployed". The Sepolia manifest stays selectable as a second network
+     unless contracts/integration/deployments/11155111.json is removed.
+  4. Dedicated RPC (owner decision, section 9): VITE_RPC_URLS_1=<https url, key restricted to the site's
+     origin>, and add its origin to connect-src in web/vercel.json, or the build fails.
+  5. Before changing the public site, serve the build locally (`node scripts/serve-dist.mjs 4173`) and check
+     on chain id 1: the addresses shown equal deployments/1.json; the start time shown is MINT_START; and
+     a lock mined in the page for this deployment, sent as a mint simulation (eth_call) before MINT_START,
+     reverts NotStarted and for no other reason (this is checklist point 7 in practice: a wrong lock
+     derivation would fail earlier with another error). NOT rehearsed in app mode on chain id 1.
+  6. On the host set VITE_SITE_MODE=app and VITE_DEFAULT_CHAIN_ID=1 (and the RPC variable) in the build
+     environment and deploy the frozen commit plus the manifest commit. Default builds stay "soon".
+  7. After the deploy, fetch /deployments/1.json, /llms.txt and /llms-full.txt from the public site and
+     compare the three addresses with deployments/1.verified.json.
+  8. Announce the addresses and MINT_START together, from the project's own channels. The owner chooses
+     MINT_START; nothing in the contracts or the script asks for a particular lead time.
+  9. After the gate (1,016 mints) anyone may call openPool(); the project sends it if nobody has. Trading
+     and the 60 s fee decay start with that transaction.
+
+
+8. FAILURE MODES
+----------------
+General rule: if anything is unclear, STOP and look at the chain (`cast nonce <D>`, `cast code <address>`,
+`cast receipt <hash>`). Every stop is safe: the constructors cross-check each other, so a half-wired system
+cannot come into being, and an abandoned Primes, Renderer, Hook or Token is inert. Never send a
+transaction from D by hand in the middle of a run.
+
+8.1 The hook transaction was front-run (rehearsed on the fork).
+    Sign: transaction 3 fails (status 0); forge stops. On the fork the lost transaction burned 5,386,629 of
+    its 5,466,761 gas limit (after the repricing: up to the 40-47 M limit). The identical hook now exists
+    at the planned address, sent by somebody else; Token and Collection are not deployed. Nothing can be
+    stolen or re-wired by this. A re-run that still plans the same address stops with
+        CheckFailed("plan: the hook address already has code")
+    Recovery: D's nonce has moved past the failed transaction, so a new run plans new Token, Collection
+    and hook addresses and mines a new salt. Reuse what exists:
+        PRIMES=<Primes address> RENDERER=<Renderer address> PROJECT=... MINT_START=... \
+        CONFIRM_MAINNET="PQuantum mainnet" forge script script/Deploy.s.sol --rpc-url <private endpoint> --broadcast --slow
+    (three transactions; 8,780,011 gas used, 11,735,586 of limits on the fork), then section 6. Do a dry
+    run with the same PRIMES / RENDERER first. The front-run hook stays behind for ever: its COLLECTION
+    address has no code, openPool() can never succeed, and ETH sent to it is lost to the sender only.
+    Check D's balance before the re-run: the lost race cost a full gas limit.
+    Prevention: the private endpoint of 2.6. With a public mempool, assume it will happen.
+
+8.2 A transaction ran out of gas or failed for another reason.
+    Sign: a receipt with status 0, or forge prints a revert and stops. forge sets the limits from the
+    node's estimate plus headroom; a wrong estimate is most likely just after a gas repricing. Find out
+    which contracts exist (`cast code` on the addresses the run printed), then re-run exactly as in 8.1
+    with PRIMES and / or RENDERER for those that do. A hook or token of the failed run is abandoned; never
+    try to "complete" a run by hand. A failed Collection (transaction 5) most likely means MINT_START had
+    passed when it was mined: choose a new MINT_START.
+    If the failure repeats, STOP: NO-GO for the day.
+
+8.3 forge stopped or lost the connection in the middle (partial deployment).
+    Do not start again blindly. Look first:
+        cast nonce <D> --rpc-url <mainnet rpc>         # how many transactions were mined
+        cast code <each address the run printed>       # which contracts exist
+    Wait until no transaction of D is pending (a private endpoint can hold one for many blocks; a new run
+    sent meanwhile would collide with it). Then:
+      - nonce unchanged: nothing was sent. Start section 5 again.
+      - only Primes, or Primes and Renderer, exist: re-run with PRIMES=... (and RENDERER=...).
+      - the hook exists but not all of Token and Collection: re-run with PRIMES and RENDERER; the nonce
+        has moved, so everything from the hook on is planned afresh and the first hook is abandoned.
+        (`forge script --resume` exists for this case but was NOT rehearsed; the re-run is the tested path
+        and costs one extra hook deployment.)
+      - all five exist: nothing is missing. If deployments/1.json is the manifest of that run, go to
+        section 6; verify() decides.
+    deployments/1.json is overwritten by every run. After a recovery it describes the LAST run, which is
+    the one to verify and publish. Make sure no older manifest of an abandoned run is committed.
+
+8.4 verify() fails.
+    Do not publish. Typical causes: the wrong checkout or a rebuilt artifact ("the artifacts of this
+    checkout are not the ones the manifest was written from": verify from the exact tree that deployed);
+    a manifest of another run (8.3); an endpoint that is behind (try another one). If it still fails on
+    the right tree against a healthy endpoint, the deployment is treated as wrong: abandon it, say nothing
+    about its addresses, find the cause, deploy again with a new D or the next nonces and a new MINT_START.
+    This is only possible before MINT_START and before anything was announced.
+
+8.5 MINT_START turns out wrong after a verified deployment.
+    It cannot be changed. Before any announcement: abandon and redeploy (the full cost again). After the
+    announcement: there is no fix.
+
+8.6 A mistake found after MINT_START. There is no pause and no upgrade. The only tool is information.
+
+
+9. GO / NO-GO
+-------------
+Every line must be "go". The first four are decisions only the owner can make.
+
+  OWNER DECISIONS (open on 2026-12-12)
+  O-1  External audit. The two reviews in docs/ are internal, one reviewer each, and both say they do not
+       replace an external audit. Decide: audit first, or launch without one and say so publicly.
+  O-2  MINT_START (unix time) and PROJECT. Both final at deployment. The owner chooses MINT_START and
+       announces it together with the addresses.
+  O-3  Dedicated RPC for the site (VITE_RPC_URLS_1), or launch on the public endpoints alone. The site's
+       failover pool works without one; launch-day load on keyless public endpoints is the risk.
+  O-4  Repository history. Personal data in old commits is to be cleaned before the repository is shown;
+       deferred so far. Do it before the commit to deploy is frozen: verify() needs the exact tree.
+
+  GATES
+  G-1  Frozen commit, clean checkout, all suites green on the day (section 3).
+  G-2  Dry run against mainnet passed with the final PROJECT and MINT_START (section 4), and the predicted
+       addresses are written down.
+  G-3  Curve table: full re-verification finished with "PASS" (never completed so far).
+           cd curves && nice -n 10 .venv/bin/python verify.py --minimal=81-256
+       (first: python3 -m venv .venv && .venv/bin/pip install cypari2==2.2.0, if curves/.venv is missing.)
+       Expected: about 13 CPU-hours, 1.5 to 3 hours of wall time on an idle 12-core machine (it uses all
+       cores but two); extrapolated from the samples below, not measured. It prints one line per level
+       and ends with "PASS: all checks passed for 217 curves"; exit status 0.
+       State on 2026-12-12. Verified for all 217 levels by `python3 verify.py` (4 s): every prime has
+       exactly its bit length, is 3 mod 4, is prime (Miller-Rabin, 40 bases), is the first prime its seed
+       gives; contracts/core/data/primes.bin equals those primes (SHA-256 bd363412...4954); the reviewer of
+       contracts/core re-checked primality independently. Additionally re-counted with PARI (rejected
+       curve candidates really had to be rejected): levels 40-80 by the table's author, and on 2026-12-12
+       levels 81-90, 128, 160 and 247 (1,490 point counts, all pass; 81-90 took 55 s). NOT re-counted:
+       levels 91-127, 129-159, 161-246 and 248-256. What is at stake is small: since SPEC v1 the contracts
+       use only the primes of the table (the curve is derived per lock), and the primes are fully
+       verified; the open part concerns the fixed curves that are no longer used.
+  G-4  Gas rules on mainnet identified (2.4), D funded for them (2.5), block gas limit above the largest
+       transaction's gas limit.
+  G-5  Private transaction endpoint chosen and its limits checked (2.6).
+  G-6  D is fresh (nonce 0, no code) and its key exists in one place.
+  G-7  PROJECT receives ETH on mainnet.
+  G-8  The site builds in app mode with a mainnet manifest (rehearsed, section 7 step 3) and the host's
+       build variables are prepared but not yet switched.
+  G-9  Someone other than the person typing reads sections 5 and 6 along on the day.
+
+  AFTER THE BROADCAST
+  A-1  verify() printed "checklist 27.5 passed against chain state" before MINT_START.
+  A-2  After MINT_START nothing can be changed, and a wrong deployment can only be abandoned before
+       minting starts. So run verify() before announcing anything.
+  A-3  Site published in app mode, public manifest equals deployments/1.verified.json (section 7 step 7).
+
+  KNOWN AND ACCEPTED (not blockers; see SPEC 22.1 and 25)
+  - Block builders can influence a token's seed (trait tier); cross-block exposure of the buyback queue;
+    payers that forward only 2,300 gas cannot pay the hook.
+  - Mainnet levels (54 / 86 bits) have not been exercised end to end with real locks in tests (the
+    80-bit-and-above gas figures are probes); post-repricing gas is known from Sepolia, not from mainnet.
+  - Whether Uniswap's own interface lists the pool is their decision.

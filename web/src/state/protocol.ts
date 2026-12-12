@@ -181,6 +181,9 @@ export function useLive() {
   if (!p.data) return { ...p, live: undefined };
   const s = p.data;
   const t = chainNow(now, s.blockTimestamp, Math.floor(p.dataUpdatedAt / 1000));
+  // The launch fee is a function of block.timestamp alone and moves by 0.75 % per second, so it is never taken
+  // from the visitor's clock: newest block read + local time passed since that read (lib/math.ts chainTime).
+  const feeT = M.chainTime(s.blockTimestamp, Math.floor(p.dataUpdatedAt / 1000), now);
   const state: M.ControllerState = { storedLevel: s.storedLevel, lastMintTime: s.lastMintTime, startBits: s.startBits };
   const ep = M.epochProgress(s.totalMinted);
   const units = M.currentLevel(state, ep.epoch, t);
@@ -200,7 +203,8 @@ export function useLive() {
     price: M.priceOf(s.totalMinted + 1n, d.priceEpoch0),
     nextEpochPrice: M.priceOf(ep.lastId + 1n, d.priceEpoch0),
     nextFloor: M.floorBits(ep.epoch + 1, s.startBits),
-    fee: M.feeAt(t, s.tradingSince, d.manifest.constants.feeBps, d.manifest.constants.decayStartBps, d.manifest.constants.decayWindowSeconds),
+    feeT,
+    fee: M.feeAt(feeT, s.tradingSince, d.manifest.constants.feeBps, d.manifest.constants.decayStartBps, d.manifest.constants.decayWindowSeconds),
     gateLeft: s.totalMinted >= d.tradingOpensAt ? 0n : d.tradingOpensAt - s.totalMinted,
   };
   return { ...p, live };

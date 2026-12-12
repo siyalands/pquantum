@@ -7,7 +7,7 @@ import {Fixture} from "./utils/Fixture.sol";
 
 /// @notice The deployment procedure of SPEC 27 as changed in v1.2: the post-broadcast verification against
 ///         chain state (`Deployer._verifyDeployed`, the body of `script/Deploy.s.sol --sig "verify()"`), and
-///         `MINT_START` as a required parameter on chain id 1.
+///         `MINT_START` as a required parameter on chain id 1 that must lie in the future.
 abstract contract DeploymentChecks is Fixture {
     function verifyDeployed(Config memory c, Deployment memory d) external {
         _verifyDeployed(c, d);
@@ -135,7 +135,7 @@ contract LocalMainnetContractsDeploymentTest is DeploymentChecks {
         script.run();
     }
 
-    /// @dev Chain id 1: `run()` stops before anything else when MINT_START is missing, and refuses the relative
+    /// @dev Chain id 1: `run()` stops before anything else when MINT_START is missing or not in the future, and refuses the relative
     ///      MINT_START_DELAY. (DRY_RUN, so no key is involved; the environment variables set here are read by
     ///      no other test.)
     function test_script_mainnetRequiresAnExplicitMintStart() public {
@@ -146,6 +146,24 @@ contract LocalMainnetContractsDeploymentTest is DeploymentChecks {
         vm.setEnv("PROJECT", vm.toString(project));
         assertEq(block.chainid, 1);
         vm.expectRevert(bytes("chain id 1: MINT_START must be set explicitly (unix time)"));
+        script.run();
+
+        // MINT_START must be in the future. One test function on purpose: the environment belongs to the whole
+        // process and cannot be unset, so the steps must not run in parallel.
+        string memory past = "chain id 1: MINT_START must be in the future (unix time)";
+        vm.setEnv("MINT_START", vm.toString(block.timestamp - 1));
+        vm.expectRevert(bytes(past));
+        script.run();
+        vm.setEnv("MINT_START", vm.toString(block.timestamp));
+        vm.expectRevert(bytes(past));
+        script.run();
+        vm.setEnv("MINT_START", "18446744073709551616"); // 2^64
+        vm.expectRevert(bytes("chain id 1: MINT_START does not fit 64 bits"));
+        script.run();
+        // one second ahead is accepted: the script goes on to the next check, which on this local layer is the
+        // missing mainnet PoolManager (the layer builds its own at another address)
+        vm.setEnv("MINT_START", vm.toString(block.timestamp + 1));
+        vm.expectRevert(abi.encodeWithSelector(CheckFailed.selector, "config: POOL_MANAGER has no code"));
         script.run();
     }
 }

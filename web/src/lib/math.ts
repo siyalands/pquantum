@@ -136,6 +136,23 @@ export function feeAt(ts: number, tradingSince: number, feeBps = 500, decayStart
   return feeBps + Math.floor(((decayStartBps - feeBps) * (tradingSince + window - ts)) / window);
 }
 
+/** Longest stretch of local time that is added to a block timestamp (see chainTime). */
+export const MAX_PROJECTION = 3600; // s
+
+/**
+ * Chain time for values the chain computes from block.timestamp (the launch fee): the timestamp of the newest
+ * block that was read, plus the local time that has passed since it was read. Only a DIFFERENCE of two local
+ * clock readings is used, so a visitor's clock that is slow or fast does not move the result. The elapsed part is
+ * clamped to 0..MAX_PROJECTION: a clock set backwards never puts the result before the block, a clock set far
+ * forwards moves it by one hour at most. Without a block timestamp the local clock is all there is.
+ */
+export function chainTime(blockTimestamp: number | null, observedAtLocal: number, localNow: number): number {
+  if (blockTimestamp == null) return Math.floor(localNow);
+  const elapsed = Math.floor(localNow - observedAtLocal);
+  const clamped = Number.isFinite(elapsed) ? Math.min(MAX_PROJECTION, Math.max(0, elapsed)) : 0;
+  return blockTimestamp + clamped;
+}
+
 /** capAt(sqrt) in wei (SPEC 15.6). */
 export function capAt(liquidity: bigint, sqrtPriceX96: bigint, divisor = 125n): bigint {
   if (liquidity === 0n || sqrtPriceX96 === 0n) return 0n;
