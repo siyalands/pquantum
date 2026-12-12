@@ -1,6 +1,6 @@
 ### V7 - rent ledger exactly as in SPEC sections 10-12 (reference rule: 30 % of a dead token's share to the hook, 70 % to the living), 5 000 mints, claim probability 0.2 per mint
 
-Reference examples from docs/REFERENCE.md (epoch boundaries, prices, the epoch-10 fork mint split, nine burnRewardAt values) reproduce exactly.
+Reference examples from the reference project's contracts (epoch boundaries, prices, the epoch-10 fork mint split, nine burnRewardAt values) reproduce exactly.
 
 | burn prob per mint | seed | minted | alive | held ETH | owed ETH | worst owed - held (wei) | solvent | dust (wei) | ETH to hook | tokens minted by burns |
 |---|---|---|---|---|---|---|---|---|---|---|

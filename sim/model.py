@@ -18,8 +18,8 @@ Work model
 * A finished solution never expires. It is accepted at any later time when its
   level is >= the level required from that address at submission time.
 
-Rules (the "locked" controller, docs/PLAN.md)
----------------------------------------------
+Rules (the "locked" controller of the original project plan)
+------------------------------------------------------------
 required(addr, t) = max(base, floor_eff) + 2 * combine(s_net(t), s_addr(t))
   floor        = START_BITS + 2 * epoch;  epochs hold 8, 16, 32 ... mints
   floor_eff    = floor - 2 if no mint for >= 60 min (idle failsafe), else floor

@@ -3,7 +3,7 @@ Economy arithmetic (question 5) and floor table (question 6).
 
     python3 economy.py          # prints all tables and writes results/q5_*.md, q6_floor.md
 
-Rules modelled (docs/PLAN.md, "Ekonomi kurallari"):
+Rules modelled (the economy rules of the original project plan):
   * epochs hold 8, 16, 32, ... mints; epoch k starts at supply N_k = 8(2^k - 1)
   * entry price p_k = N_k * 0.00002 ETH; epoch 0 flat 0.000069 ETH, 100% to hook
   * 70% of every fee is rent, shared equally by NFTs of EARLIER epochs; 30% to hook

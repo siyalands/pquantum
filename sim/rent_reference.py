@@ -3,7 +3,7 @@ Integer reference of the economy rules in docs/SPEC.md (sections 10-12): epochs,
 each payment, rent accounting, burn reward. Used to
 
   * check the solvency invariant  held >= sum(claimable) + hookDue  under random mint/claim/burn,
-  * reproduce the reference project's on-chain examples (docs/REFERENCE.md sections 4 and 6),
+  * reproduce the reference project's on-chain examples (its entry prices and burn rewards),
   * emit a deterministic trace for the contract tests: results/economy_vectors.json.
 
     python3 rent_reference.py            # checks + fuzz + writes results/v7_rent.md and the trace
@@ -137,7 +137,7 @@ class Collection:
 
 
 def reference_checks():
-    # docs/REFERENCE.md section 3
+    # the reference project's epoch boundaries
     assert [epoch_of(i) for i in (1, 8, 9, 24, 25, 56, 8185, 16376, 16377)] == [0, 0, 1, 1, 2, 2, 10, 10, 11]
     # section 4: prices
     eth = lambda x: x / 1e18
@@ -215,7 +215,7 @@ def main():
             assert worst <= 0
     txt = ("### V7 - rent ledger exactly as in SPEC sections 10-12 (reference rule: 30 % of a dead token's share to the hook, "
            "70 % to the living), 5 000 mints, claim probability 0.2 per mint\n\n"
-           "Reference examples from docs/REFERENCE.md (epoch boundaries, prices, the epoch-10 fork mint split, nine "
+           "Reference examples from the reference project's contracts (epoch boundaries, prices, the epoch-10 fork mint split, nine "
            "burnRewardAt values) reproduce exactly.\n\n"
            "| burn prob per mint | seed | minted | alive | held ETH | owed ETH | worst owed - held (wei) | solvent | "
            "dust (wei) | ETH to hook | tokens minted by burns |\n|---|---|---|---|---|---|---|---|---|---|---|\n" + "\n".join(rows))

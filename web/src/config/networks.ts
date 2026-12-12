@@ -88,8 +88,6 @@ export function rpcEndpoints(chainId: number, env: Record<string, string | undef
   return [...extra, ...shipped].filter((e) => (seen.has(e.url) ? false : (seen.add(e.url), true)));
 }
 
-export const rpcUrls = (chainId: number) => rpcEndpoints(chainId).map((e) => e.url);
-
 export const txUrl = (n: NetworkMeta, hash: string) => `${n.explorer}/tx/${hash}`;
 export const addressUrl = (n: NetworkMeta, a: string) => `${n.explorer}/address/${a}`;
 export const blockUrl = (n: NetworkMeta, b: number | bigint) => `${n.explorer}/block/${b}`;

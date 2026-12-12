@@ -4,8 +4,8 @@ Start with sheet.png: it shows the whole system on one board.
 
 1. THE IDEA
 -----------
-Direction chosen: FIELD (A in directions.png; B cursor monogram, C bracketed gauge and D textbook curve
-were sketched and dropped).
+Direction chosen: FIELD (three other sketches, a cursor monogram, a bracketed gauge and a textbook curve,
+were dropped).
 
 The mark is not a drawing of anything. It is every point of the elliptic curve y² = x³ − 3x + 6 over the
 field of 7 elements, plotted on a 7 × 7 grid with y running from −3 to +3. It is the same family of curves
@@ -114,17 +114,16 @@ Rules (drawn in logo/rules.png):
 7. OTHER FILES
 --------------
   sheet.svg / sheet.png            overview board: logo, palette, type, avatar, header, two templates
-  directions.svg / directions.png  the four sketched logo directions
   fonts/                           IBMPlexMono-Light, -Regular, -Medium, -SemiBold, -Bold .ttf; OFL.txt
   tools/lib.py                     palette, mark geometry, outlining, export
-  tools/directions.py, logos.py, x_assets.py, sheets.py    generate every SVG and PNG
+  tools/logos.py, x_assets.py, sheets.py    generate every SVG and PNG
   tools/build.sh                   rebuild everything (needs python3 with fonttools, and Google Chrome)
   tools/render.sh                  export one SVG to PNG with headless Chrome
   README.txt                       this file
 
 8. THINGS TO KNOW
 -----------------
-- "PQ exists only by burning NFTs" is not true of SPEC v1.1 and is not used anywhere in this set: section 14
+- "PQ exists only by burning NFTs" is not true of the SPEC (v1.1 onwards) and is not used anywhere in this set: section 14
   gives two sources of supply, Collection.burn and one launchMint by the hook into the permanent liquidity
   position at the pool opening. The copy says "burn an NFT and the token contract mints PQ".
 - "No owner, no admin keys" is used for the mainnet contracts only; the testnet variants have a sweep.

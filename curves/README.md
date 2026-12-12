@@ -5,14 +5,19 @@ curve. Difficulty is the bit length of the curve, so this folder holds one curve
 for every bit length from 40 to 256 — 217 curves — all derived from one public
 seed string so that anyone can regenerate the table bit for bit.
 
+> **Status (SPEC v1.2, section 4.3).** The design moved to a curve per lock. Of this
+> table only the 217 primes `p` survive; `a`, `b`, `Gx`, `Gy`, `n` and `table.bin` are
+> no longer used by any component. The fixed-curve test vectors (`vectors.py`,
+> `vectors.json`), `extras.json` and the v0 prototype contract were removed; the lock
+> vectors now come from `sim/lock_reference.py` (SPEC 19.1). The rest of this file
+> documents how the table, and so the primes, were derived and verified.
+
 | File | What it is |
 |---|---|
 | `generate.py` | Deterministic generator (PARI/GP through `cypari2`) |
 | `table.json` | The table: `bits, p, a, b, Gx, Gy, n` (decimal and hex) and the counters that produced them |
-| `table.bin` | Packed blob for on-chain code storage (layout below) |
-| `extras.json` | Informational: twist-order factorisation and exact embedding degree |
+| `table.bin` | Packed blob once meant for on-chain code storage (layout below); unused, kept because `verify.py` checks it |
 | `verify.py` | Independent checker, Python standard library only |
-| `vectors.py`, `vectors.json` | Test vectors for the Solidity verifier and the miner |
 
 ## Curve shape
 
@@ -23,11 +28,12 @@ seed string so that anyone can regenerate the table bit for bit.
 - group order `n` prime (cofactor 1): every point on the curve is in the group, hash-to-curve needs no cofactor clearing, and every non-zero point generates;
 - `n` also has exactly `bits` bits, so scalars and coordinates share one width and nothing overflows 256 bits at the top level;
 - `n ≠ p` (not anomalous) and `p^k ≢ 1 (mod n)` for all `1 ≤ k ≤ 1000` (no small embedding degree; this also excludes supersingular curves);
-- generator `G` = the point with the smallest `x ≥ 1` for which `x³ + ax + b` is a square, with `y = rhs^((p+1)/4) mod p` (the same root `lockOf` in `docs/seed/Lock.sol` picks).
+- generator `G` = the point with the smallest `x ≥ 1` for which `x³ + ax + b` is a square, with `y = rhs^((p+1)/4) mod p` (the canonical root).
 
 Twist security is **not** a requirement (the contract always checks the curve
 equation implicitly by deriving the lock point itself). The twist order and its
-factorisation are recorded in `extras.json` for information.
+factorisation were recorded in `extras.json` (optional output of `generate.py`,
+not kept in the repository).
 
 ## Derivation ("nothing up my sleeve")
 
@@ -61,8 +67,8 @@ cd curves
 python3 -m venv .venv
 .venv/bin/pip install cypari2==2.2.0      # ships PARI 2.15.4 in the wheel
 .venv/bin/python generate.py               # table.json, table.bin, extras.json
-.venv/bin/python vectors.py                # vectors.json
 git diff --exit-code table.json table.bin  # must be unchanged
+rm extras.json                             # optional output, not kept
 ```
 
 `generate.py --extras-timeout 0` skips the (slow, optional) factorisations and
@@ -86,10 +92,8 @@ python3 verify.py             # no dependencies
   the Hasse interval, whose width `4√p` is smaller than `n`, so `#E = n`;
 - `n ≠ p`, `n` has exactly `bits` bits, `p^k ≢ 1 (mod n)` for `k ≤ 1000`;
 - `table.bin` equals the table re-packed from `table.json`, fits in one contract, hash matches;
-- `extras.json`: listed factors are prime and multiply to the twist order / `n − 1`;
-  the stated embedding degree is the exact multiplicative order of `p` mod `n`;
-- `vectors.json`: every `k·G = P`, and every lock point is re-derived from the address
-  with an independent keccak-256 and matches `k·G`.
+- `extras.json` (only if present): listed factors are prime and multiply to the twist
+  order / `n − 1`; the stated embedding degree is the exact multiplicative order of `p` mod `n`.
 
 What the default run can **not** show is that the rejected `b` counters below
 `b_counter` really had to be rejected — that needs point counting. `--minimal`
@@ -134,20 +138,6 @@ With five full 32-byte fields the table would be 34 720 bytes and would not fit
 in one contract; fixing `a = −3` and using the smallest-`x` generator is what
 makes a single code blob possible.
 
-## Test vectors (`vectors.json`)
-
-- `scalar_mult`: for bits 40, 48, 56, 64, 80, 128, 256 a scalar
-  `k = 1 + SHA-256("SEED|vector-k|bits") mod (n−1)` and `P = k·G`.
-- `locks`: for every bit length 40..56 and three addresses (anvil accounts 0 and 1,
-  and `0x…dEaD`): the lock point from `lockOf` —
-  `x = keccak256(abi.encodePacked(address)) mod p`, `x ← x+1 (mod p)` until
-  `x³+ax+b` is a square, `y = rhs^((p+1)/4)` — the number of increments, and the
-  solved `k` with `k·G = lock`.
-
-The final lock derivation will hash more fields. Only `lock_preimage()` in
-`vectors.py` (and the matching two lines in `verify.py`'s `verify_vectors`) need
-to change; then re-run `vectors.py`.
-
 ## Results of the committed run
 
 - `table.bin`: 21 049 bytes, SHA-256 `b6ad4c69ff18ac3e54f7d07652611ab14df9ce67ce1e26dde948194f5d941114`,
@@ -159,19 +149,16 @@ to change; then re-run `vectors.py`.
   The full `--minimal` run over 81..256 was **not completed** for the committed table: it needs
   roughly 43 000 full SEA counts (several CPU-hours) and was stopped because the machine was shared.
   Run it, or simply re-run `generate.py` and diff, on an idle machine before relying on the table.
-- `vectors.py`: about 5 minutes on 10 workers (the 56-bit logs dominate).
-- `extras.json`: all 217 twist orders and all 217 `n − 1` were fully factored.
+- `extras.json` (since removed): all 217 twist orders and all 217 `n − 1` were fully factored.
   Every exact embedding degree is within 8 bits of `n` (the smallest, relative to
   `n`, is a 195-bit degree on the 203-bit curve). Twists are, as expected for
   curves not selected for it, often weak: the largest prime factor of the twist
   order is as small as 18 bits (55-bit curve). This is harmless only as long as
   every implementation works with points that satisfy the curve equation, which
-  `lockOf` guarantees by construction.
-- Cross-check against `docs/seed/Lock.sol` (forge, outside this folder): all
-  7 `mulCheck` vectors, all 51 `lockOf` / `verify` triples, and all 217 records
-  read back from an SSTORE2-style deployment of `table.bin` with the snippet
-  above pass. Note `Lock.sol` as written only compiles with `via_ir = true`
-  ("stack too deep" in `verify` otherwise).
+  the lock derivation guarantees by construction.
+- The v0 prototype contract (since removed) was cross-checked in forge against
+  all 217 records read back from an SSTORE2-style deployment of `table.bin` with
+  the snippet above.
 
 ## Security properties and their limits
 
@@ -182,8 +169,8 @@ to change; then re-run `vectors.py`.
 - A curve with a smooth (non-prime) order would be far easier to break
   (Pohlig–Hellman). `n` prime with `n·G = O` in the Hasse interval rules that out.
 - Anomalous curves (`n = p`, Smart's attack) and small embedding degree
-  (MOV / Frey–Rück) are excluded. `extras.json` gives the exact embedding degree
-  wherever `n − 1` could be factored.
+  (MOV / Frey–Rück) are excluded. `extras.json` (optional output) gives the exact
+  embedding degree wherever `n − 1` could be factored.
 - These curves are **deliberately weak**: a `bits`-bit curve costs about
   `0.886·√n ≈ 2^(bits/2)` group operations with Pollard rho. They protect nothing
   but the mining puzzle. Only the top sizes approach real-world strength.

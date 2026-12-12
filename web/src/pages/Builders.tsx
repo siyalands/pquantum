@@ -11,15 +11,6 @@ import { useProtocol } from '../state/protocol';
 import { AddressLink } from '../components/ui';
 import { formatInt } from '../lib/format';
 
-export const BUILDER_SECTIONS: [string, string][] = [
-  ['b-contracts', 'Contracts and ABIs'],
-  ['b-mining', 'Mining from your own code'],
-  ['b-reading', 'Reading state'],
-  ['b-frontend', 'Running your own frontend'],
-  ['b-pool', 'Token and pool'],
-  ['b-status', 'Risks and status'],
-];
-
 // ------------------------------------------------------------------------------------------- small parts
 function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [done, setDone] = useState(false);

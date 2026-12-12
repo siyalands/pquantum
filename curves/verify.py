@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Independent checker for table.json / table.bin / extras.json / vectors.json.
+"""Independent checker for table.json / table.bin (and extras.json / vectors.json if present;
+neither is kept in the repository any more).
 
-Standard library only; imports nothing from generate.py or vectors.py and uses
+Standard library only; imports nothing from generate.py and uses
 different methods: Miller-Rabin instead of PARI's primality proofs, and the
 group order is proven by  n prime  +  n*G = O  +  Hasse interval  instead of
 point counting.

@@ -5,7 +5,7 @@
 // itself) are computed client-side from levelState() with the mirrored controller in lib/math.ts, and checked
 // against the contract's own currentLevel() at each read.
 
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { parseAbi } from 'viem';
 import { useDeployment } from './deployment';
 import { useNow } from './clock';
@@ -145,8 +145,6 @@ export function protocolQuery(d: Deployment) {
     initialDataUpdatedAt: cached ? Math.min(cached.at, Date.now() - PROTOCOL_INTERVAL) : undefined,
   };
 }
-
-export const prefetchProtocol = (qc: QueryClient, d: Deployment) => qc.prefetchQuery(protocolQuery(d));
 
 export function useProtocol() {
   const d = useDeployment();

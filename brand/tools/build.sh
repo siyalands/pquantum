@@ -6,7 +6,6 @@
 set -e
 cd "$(dirname "$0")"
 PY="${PY:-python3}"
-"$PY" directions.py
 "$PY" logos.py
 "$PY" sheets.py      # also runs x_assets.py
 rm -rf __pycache__

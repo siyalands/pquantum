@@ -204,7 +204,7 @@ calls is SPEC 17.5.
 
   Not mismatches, but easy to trip over: both projects define an IHookWiring (identical); both define errors
   named BadDeployment / TransferFailed / Reentrancy (independent); the SPEC name COLLECTION/TOKEN are
-  placeholders for the final names in docs/NAMES.txt.
+  placeholders for the final names (since chosen: PQuantum / PQ).
 
 3.3 The lazy opening inside the collection's mint (C-1 / I-5) - analysis and ruling
 

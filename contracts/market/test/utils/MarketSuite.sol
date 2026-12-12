@@ -906,7 +906,7 @@ abstract contract MarketSuite is MarketFixture {
     }
 
     function test_fee_referenceObservations() public {
-        // The reference's observed numbers (docs/REFERENCE.md section 8) at 5 %.
+        // The reference project's observed hook fees (read from its deployed contracts) at 5 %.
         _openSteady();
         _giveTokens(alice, 500_000e18);
         Res memory r = _buyExactIn(alice, 1 ether);

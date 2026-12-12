@@ -71,7 +71,6 @@ main { display: block; min-height: calc(100vh - var(--header-h) - 200px); }
 .page-head p { margin-top: var(--s3); color: var(--ash); }
 .grid { display: grid; gap: var(--s4); }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .split { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--s6); align-items: start; }
 .stack > * + * { margin-top: var(--s4); }
@@ -80,11 +79,10 @@ main { display: block; min-height: calc(100vh - var(--header-h) - 200px); }
 .spacer { flex: 1; }
 @media (max-width: 960px) {
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .split { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
-  .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+  .grid-2, .grid-4 { grid-template-columns: 1fr; }
   .section { padding: var(--s7) 0; }
 }
 
@@ -95,7 +93,6 @@ main { display: block; min-height: calc(100vh - var(--header-h) - 200px); }
 .lead { font-size: var(--t-lead); line-height: 1.55; }
 .figure { font-size: var(--t-figure); font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 .accent { color: var(--lock); }
-.num { font-variant-numeric: tabular-nums; }
 .break { overflow-wrap: anywhere; word-break: break-all; }
 .nowrap { white-space: nowrap; }
 
@@ -197,7 +194,6 @@ main { display: block; min-height: calc(100vh - var(--header-h) - 200px); }
 /* ---------------------------------------------------------------- tags, notices */
 .tag { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-label); text-transform: uppercase; letter-spacing: 0.12em; border: 1px solid var(--rule); padding: 2px 8px; color: var(--ash); white-space: nowrap; line-height: 1.6; }
 .tag.on { color: var(--paper); border-color: var(--paper); }
-.tag.warn { color: var(--paper); border-style: dashed; border-color: var(--ash); }
 .tag .dot { width: 6px; height: 6px; background: currentColor; display: inline-block; }
 .notice { border: 1px solid var(--rule); border-left: 3px solid var(--paper); background: var(--carbon); padding: var(--s4) var(--s5); }
 .notice.error { border-left-color: var(--lock); }

@@ -62,7 +62,7 @@ Contents
 -------------------------------------------------
 The previous agent's uncommitted edits were reviewed with git diff. All were correct and are kept:
 IToken.sol (GENESIS_SUPPLY removed), the name edits in core/test, MarketFixture's names, and
-PlaceholderRenderer.sol. Completed or changed on top of them as listed. art/stipple/ was not touched.
+PlaceholderRenderer.sol. Completed or changed on top of them as listed.
 
 core (solc 0.8.35, osaka) - no change to Collection.sol or TestnetCollection.sol
   K-1  src/interfaces/IToken.sol: the stale GENESIS_SUPPLY() is gone (the real Token never had it).

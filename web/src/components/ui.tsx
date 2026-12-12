@@ -38,14 +38,6 @@ export function MarkField({ className }: { className?: string }) {
   );
 }
 
-export function Wordmark() {
-  return (
-    <span className="brand-word" aria-hidden="true">
-      <b>PQ</b>uantum
-    </span>
-  );
-}
-
 // ---------------------------------------------------------------- small pieces
 export function Skeleton({ w = '6ch' }: { w?: string }) {
   return <span className="skeleton" style={{ minWidth: w }} aria-hidden="true" />;

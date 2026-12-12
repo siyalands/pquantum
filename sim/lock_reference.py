@@ -13,8 +13,7 @@ Python standard library only. If cypari2 is importable (curves/.venv has it) poi
 ~64 bits uses PARI's ellcard instead of the pure-Python baby-step giant-step; results are identical.
 
 Everything normative is in SPEC.md; if this file and SPEC.md disagree, SPEC.md wins and this file
-has a bug. The canonical vector generator for the repository is curves/vectors.py, which must
-reproduce results/lock_vectors.json byte for byte once it implements SPEC.md.
+has a bug. This file is the repository's only generator of results/lock_vectors.json.
 """
 from __future__ import annotations
 

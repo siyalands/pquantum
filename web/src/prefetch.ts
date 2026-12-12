@@ -2,7 +2,6 @@
 // idle after the first view; chain data for a page is prefetched into the shared query cache (when the chain code is
 // already loaded), so a page switch renders from cache at once and refreshes in the background.
 
-import { match } from './lib/route';
 
 export const pageLoaders = {
   mine: () => import('./pages/Mine'),
@@ -19,9 +18,6 @@ export function loadChain() {
   return chain;
 }
 let chainReady: typeof import('./web3/warm') | null = null;
-export function chainLoaded() {
-  return chainReady;
-}
 
 const done = new Set<string>();
 export function prefetchRoute(path: string) {
@@ -48,5 +44,3 @@ export function warmAllPages() {
 export function markChainReady(m: typeof import('./web3/warm')) {
   chainReady = m;
 }
-
-export const nftIdFrom = (path: string) => match('/nft/:id', path)?.id;
