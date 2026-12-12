@@ -30,7 +30,7 @@ export function Home() {
       <section className="hero">
         <div className="wrap">
           <div>
-            <p className="label enter">Proof of work on Ethereum{d.network.testnet ? ` · ${d.network.name} testnet` : ''}</p>
+            <p className="label enter">Proof of work on Ethereum{__TESTNETS__ && d.network.testnet ? ` · ${d.network.name} testnet` : ''}</p>
             <h1 style={{ marginTop: 16 }}>
               <DecryptedText text="Break a lock. Mint the proof." animateOn="view" sequential revealDirection="start" speed={28} characters="0123456789abcdef" />
             </h1>
@@ -73,8 +73,9 @@ export function Home() {
             ))}
           </ol>
           <p className="small muted" style={{ marginTop: 24 }}>
-            No owner and no admin keys in the mainnet contracts; every rule is fixed at deployment.{' '}
-            {d.network.testnet ? 'This testnet deployment uses the testnet variants, which add a sweep for the deployer. ' : ''}
+            {__TESTNETS__ && d.manifest.testnetVariants
+              ? 'No owner and no admin keys in the mainnet contracts; every rule is fixed at deployment. This testnet deployment uses the testnet variants, which add a sweep for the deployer. '
+              : 'The contracts have no owner and no admin keys; every rule was fixed at deployment and nothing can be changed, paused or withdrawn by the project. '}
             <Link to="/docs">Read the rules and the risks</Link>.
           </p>
         </div>

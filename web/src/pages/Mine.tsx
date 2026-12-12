@@ -14,6 +14,7 @@ import { formatBits, formatClock, formatDuration, formatEth, formatInt, formatRa
 import { explainError } from '../lib/errors';
 import { AddressLink, Cells, Empty, Notice, Stat, TxLink, TxStatus } from '../components/ui';
 import { ConnectButton } from '../components/wallet';
+import { MintCountdown } from '../components/MintCountdown';
 
 // Development only: `import.meta.env.DEV` is the literal `false` in production builds, so the bundler removes the
 // "mine for address" field and its state entirely (checked by a test on the built files).
@@ -44,6 +45,7 @@ function MinePage() {
           transaction.
         </p>
       </div>
+      <MintCountdown mining />
       <LevelPanel />
       <div className="split" style={{ marginTop: 32 }}>
         <div className="stack-lg">
@@ -94,7 +96,7 @@ function LevelPanel() {
           label="Next drop"
           loading={loading}
           value={live ? (Number.isFinite(live.nextDropIn) ? formatClock(live.nextDropIn) : 'at floor') : ''}
-          sub={live ? (Number.isFinite(live.nextDropIn) ? <>to {formatBits(live.required - 1)} if nobody mints</> : live.floor <= live.state.startBits ? <>{formatBits(live.state.startBits)} is the lowest level there is</> : <>relief below the floor after 60 min idle</>) : null}
+          sub={live ? (Number.isFinite(live.nextDropIn) ? <>to {formatBits(live.required - 1)} {live.started ? 'if nobody mints' : '(4 min after the opening)'}</> : live.floor <= live.state.startBits ? <>{formatBits(live.state.startBits)} is the lowest level there is</> : <>relief below the floor after 60 min idle</>) : null}
         />
         <Stat label="Mint price" loading={loading} value={live ? formatEth(live.price) : ''} sub={live ? <>next epoch {formatEth(live.nextEpochPrice)}</> : null} />
         <Stat label="Epoch" loading={loading} value={live ? String(live.epoch.epoch) : ''} sub={live ? <>{formatInt(live.epoch.left)} mints left in it</> : null} />
@@ -108,8 +110,8 @@ function LevelPanel() {
           <Cells total={Number(live.epoch.size)} done={Number(live.epoch.mintedInEpoch)} label={`Epoch ${live.epoch.epoch}: ${live.epoch.mintedInEpoch} of ${live.epoch.size} minted`} />
           <p className="small muted" style={{ marginTop: 12 }}>
             Every mint raises the level by 0.25 bit; it falls by 0.25 bit per minute while nobody mints, down to the floor of the epoch ({formatBits(live.floor)}).
-            After 60 minutes without a mint the floor itself relaxes by up to 2 bits. Last mint {formatDuration(live.idle)} ago.
-            {!live.started ? <> Minting opens at {formatUtc(data.mintStart)}.</> : null}
+            After 60 minutes without a mint the floor itself relaxes by up to 2 bits.
+            {!live.started ? <> Minting opens at {formatUtc(data.mintStart)}; until then the level stays at {formatBits(data.launchBits)}.</> : data.totalMinted === 0n ? <> Minting opened {formatDuration(live.idle)} ago; nothing has been minted yet.</> : <> Last mint {formatDuration(live.idle)} ago.</>}
             {!data.launched && live.gateLeft <= 1n && live.gateLeft > 0n ? <> The next mint is mint {formatInt(d.tradingOpensAt)}; after it anyone can open the pool on the Token page.</> : null}
           </p>
           {mismatch ? <p className="small" role="status">The local clock and the chain disagree; the contract's own value is {unitsAsBits(data.currentLevelAtRead)} bits.</p> : null}
@@ -191,17 +193,31 @@ function NewJobPanel({ miner }: { miner?: Address }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
+  // While the level is above the floor it is falling (1 bit per 4 minutes without a mint; it starts at LAUNCH_BITS at
+  // the opening). Smaller locks, down to the floor, are then worth mining: they are minted when the level reaches them.
+  const falling = !!live && live.required > live.floor;
+  const required = live?.required, floor = live?.floor, nextFloor = live?.nextFloor;
   const options = useMemo(() => {
-    if (!live) return [];
-    const out: number[] = [];
-    for (let b = Math.max(M.MIN_BITS, live.required); b <= Math.min(M.MAX_BITS, live.required + 6); b++) out.push(b);
-    if (!out.includes(live.nextFloor) && live.nextFloor <= M.MAX_BITS) out.push(live.nextFloor);
+    if (required == null || floor == null || nextFloor == null) return [];
+    const out = M.levelOptions(required, floor);
+    if (!out.includes(nextFloor) && nextFloor <= M.MAX_BITS) out.push(nextFloor);
     return out.sort((a, b) => a - b);
-  }, [live]);
+  }, [required, floor, nextFloor]);
+  /** Seconds until a lock of `b` bits is accepted if nobody mints first (0 = now; before the opening it includes the wait for it). */
+  const waitFor = (b: number) => (live ? Math.max(0, M.acceptedAt(b, live.state, live.epoch.epoch, live.t) - live.t, live.started ? 0 : live.opensIn) : 0);
 
   const suggestion = useMemo(() => {
     if (!live || !data) return null;
     const rate = m.rateFor(live.required);
+    if (falling) {
+      // Not the required level (at the opening that is LAUNCH_BITS): the lock that is ready soonest.
+      const below = options.filter((b) => b <= live.required);
+      const known = m.rateFor(live.floor);
+      const level = M.soonestLevel(below, waitFor, known ? (b) => (M.P90_FACTOR * M.expectedOps(b)) / (m.rateFor(b) ?? known) : null);
+      if (level != null && level < live.required) {
+        return { level, reason: known ? 'the level is falling; this lock should be solved by the time the level reaches it' : 'the level is falling towards the floor; measure this device for a better suggestion' };
+      }
+    }
     return chooseLevel({
       requiredBits: live.required,
       epoch: live.epoch.epoch,
@@ -209,7 +225,8 @@ function NewJobPanel({ miner }: { miner?: Address }) {
       expectedSeconds: rate ? (b: number) => M.expectedOps(b) / (m.rateFor(b) ?? rate) : undefined,
       epochEndsInSeconds: Number(live.epoch.left) * 60,
     });
-  }, [live, data, m]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, data, m, falling, options]);
 
   const level = choice ?? suggestion?.level ?? live?.required ?? null;
 
@@ -255,13 +272,14 @@ function NewJobPanel({ miner }: { miner?: Address }) {
             <div className="table-wrap">
               <table className="table">
                 <thead>
-                  <tr><th scope="col">Bits</th><th scope="col">Work</th><th scope="col">Expected</th><th scope="col">9 in 10 within</th></tr>
+                  <tr><th scope="col">Bits</th><th scope="col">Work</th><th scope="col">Expected</th><th scope="col">9 in 10 within</th><th scope="col">Accepted</th></tr>
                 </thead>
                 <tbody>
                   {options.map((b) => {
                     const rate = m.rateFor(b);
                     const exp = rate ? M.expectedOps(b) / rate : null;
                     const accepted = M.levelAccepted(b, live.units);
+                    const wait = waitFor(b);
                     return (
                       <tr key={b} aria-selected={b === level}>
                         <td>
@@ -278,6 +296,7 @@ function NewJobPanel({ miner }: { miner?: Address }) {
                         <td className="muted">{formatWorkLog2(M.expectedOps(b))}</td>
                         <td>{exp != null ? formatDuration(exp) : '–'}</td>
                         <td className="muted">{exp != null ? formatDuration(exp * M.P90_FACTOR) : '–'}</td>
+                        <td className="muted">{accepted && live.started ? 'now' : Number.isFinite(wait) ? `in ${formatClock(wait)}` : 'not in this epoch'}</td>
                       </tr>
                     );
                   })}
@@ -287,7 +306,9 @@ function NewJobPanel({ miner }: { miner?: Address }) {
           </fieldset>
           <p className="small muted">
             {suggestion ? <>Suggested: {formatBits(suggestion.level)} ({suggestion.reason}). </> : null}
-            A lock is accepted whenever the level is at or below its size, now or later; a larger lock than required is accepted too. Times are estimates from
+            A lock is accepted whenever the level is at or below its size, now or later; a larger lock than required is accepted too.
+            {falling ? ' "Accepted" is when the falling level reaches that size if nobody mints first; every mint by someone else raises the level by 0.25 bit and moves it later.' : ''}
+            {!live.started ? ' Minting has not opened yet: you can mine now and mint after the opening.' : ''} Times are estimates from
             this device's speed: rho has no fixed finish, so a lock can take several times the expected time.
             {!m.benchmark ? ' Measure this device for estimates.' : ''}
           </p>
@@ -442,11 +463,13 @@ function SolutionRow({ s, units, serialUsed }: { s: Solution; units?: number; se
   const bound = s.miner.toLowerCase();
   const isMine = !!address && address.toLowerCase() === bound;
   const status: 'used' | 'ready' | 'wait' | 'unknown' = serialUsed ? 'used' : units == null ? 'unknown' : M.levelAccepted(s.level, units) ? 'ready' : 'wait';
+  // Before MINT_START the contract rejects every mint (NotStarted), whatever the lock: no button, a countdown instead.
+  const notOpen = !!live && !live.started;
   const waitUntil = status === 'wait' && live ? M.acceptedAt(s.level, live.state, live.epoch.epoch, live.t) : null;
   const minted = s.submitted || (serialUsed && !!s.txHash);
 
   const mint = async () => {
-    if (!address) return;
+    if (!address || notOpen) return;
     const args = [s.level, BigInt(s.serial), BigInt(s.counter), BigInt(s.n), BigInt(s.k)] as const;
     // The calldata the miner produced must be exactly the ABI encoding of these arguments.
     const encoded = encodeFunctionData({ abi: d.collection.abi, functionName: 'mint', args });
@@ -466,6 +489,9 @@ function SolutionRow({ s, units, serialUsed }: { s: Solution; units?: number; se
       preflight: async () => {
         if (address.toLowerCase() !== bound) throw new Error(`This lock is bound to ${shortAddr(s.miner)}. Switch to that account in your wallet.`);
         const pc = getPublicClient(config, { chainId: d.chainId })!;
+        // Chain time, read now: a mint in a block before MINT_START reverts NotStarted, so it is never handed to the wallet.
+        const [head, start] = await Promise.all([pc.getBlock({ blockTag: 'latest' }), pc.readContract({ address: d.collection.address, abi: d.collection.abi, functionName: 'MINT_START' })]);
+        if (!M.mintOpenOnChain(Number(head.timestamp), Number(start))) throw new Error(`Minting has not opened on chain yet: it opens at ${formatUtc(Number(start), true)} and the newest block is from ${formatUtc(Number(head.timestamp), true)}. Nothing was sent and your lock is kept; try again in a few seconds.`);
         const [lvl, p, used, tm] = await pc.multicall({
           allowFailure: false,
           contracts: [
@@ -496,13 +522,13 @@ function SolutionRow({ s, units, serialUsed }: { s: Solution; units?: number; se
           <b>{formatBits(s.level)}</b> <span className="muted small">serial {s.serial} · bound to {shortAddr(s.miner)}</span>
         </span>
         <span className={`tag${status === 'ready' && !minted ? ' on' : ''}`}>
-          {minted ? 'minted' : status === 'used' ? 'serial used' : status === 'ready' ? 'ready to mint' : status === 'wait' ? 'waiting for level' : 'checking'}
+          {minted ? 'minted' : status === 'used' ? 'serial used' : notOpen ? 'waiting for the opening' : status === 'ready' ? 'ready to mint' : status === 'wait' ? 'waiting for level' : 'checking'}
         </span>
       </div>
       <p className="small muted">
         Solved in {formatDuration(s.elapsedMs / 1000)} with {formatWorkLog2(s.ops)} curve operations. k = <span className="mono">{shortHex(s.k)}</span>
         {status === 'wait' && waitUntil != null ? (
-          Number.isFinite(waitUntil) ? <> · accepted in about {formatClock(waitUntil - now)} if nobody mints first.</> : <> · below what this epoch accepts; it will not become valid unless the rules allow lower levels.</>
+          Number.isFinite(waitUntil) ? <> · accepted in about {formatClock(waitUntil - (live?.t ?? now))} if nobody mints first.</> : <> · below what this epoch accepts; it will not become valid unless the rules allow lower levels.</>
         ) : null}
       </p>
       {s.txHash ? <p className="small" style={{ marginTop: 8 }}>Mint transaction: <TxLink hash={s.txHash} /></p> : null}
@@ -514,9 +540,10 @@ function SolutionRow({ s, units, serialUsed }: { s: Solution; units?: number; se
             <p className="small">This lock is bound to <AddressLink address={s.miner} />. Only that account can mint it; switch accounts in your wallet.</p>
           ) : (
             <div className="row">
-              <button className="btn" onClick={mint} disabled={tx.busy || status !== 'ready' || !data}>
-                {tx.busy ? (tx.state.phase === 'checking' ? 'Checking…' : tx.state.phase === 'wallet' ? 'Confirm in wallet…' : 'Minting…') : `Mint for ${live ? formatEth(live.price) : '…'}`}
+              <button className="btn" onClick={mint} disabled={tx.busy || status !== 'ready' || !data || notOpen}>
+                {tx.busy ? (tx.state.phase === 'checking' ? 'Checking…' : tx.state.phase === 'wallet' ? 'Confirm in wallet…' : 'Minting…') : notOpen ? `Minting opens in ${formatClock(live!.opensIn)}` : `Mint for ${live ? formatEth(live.price) : '…'}`}
               </button>
+              {notOpen ? <span className="small muted">This lock is kept. The button unlocks by itself at the opening{status === 'wait' ? ', once the level has fallen to its size' : ''}.</span> : null}
             </div>
           )}
           <TxStatus state={tx.state} success={<>Minted. It appears in the collection within a block.</>} />

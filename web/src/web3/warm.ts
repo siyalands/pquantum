@@ -1,6 +1,6 @@
 // Entry point of the chain chunk: starts the shared services and prefetches data for routes.
 import { queryClient } from './config';
-import { siteFor } from '../config/manifests';
+import { DEFAULT_SITE, siteFor } from '../config/manifests';
 import { deploymentFor } from '../config/deployments';
 import { protocolQuery, type ProtocolState } from '../state/protocol';
 import { recordQuery, warmRecords } from '../state/tokens';
@@ -9,7 +9,7 @@ import { parseTokenId, match } from '../lib/route';
 function currentDeployment() {
   let id = 0;
   try { id = Number(localStorage.getItem('pq.chain')); } catch { /* ignore */ }
-  const site = siteFor(id) ?? siteFor(Number(import.meta.env.VITE_DEFAULT_CHAIN_ID ?? 11155111));
+  const site = siteFor(id) ?? DEFAULT_SITE;
   return site ? deploymentFor(site.chainId) : undefined;
 }
 

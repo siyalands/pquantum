@@ -189,3 +189,41 @@ describe('work model', () => {
     expect(M.limbsFor(65)).toBe(3);
   });
 });
+
+describe('before and around MINT_START', () => {
+  it('levelOptions: from the floor up to the required level, thinned, plus a few above', () => {
+    // steady state (required = floor): the old choice, required .. required + 6
+    expect(M.levelOptions(54, 54)).toEqual([54, 55, 56, 57, 58, 59, 60]);
+    // one above the floor
+    expect(M.levelOptions(56, 54)).toEqual([54, 55, 56, 57, 58, 59, 60, 61, 62]);
+    // launch: 86 required, floor 54; at most 8 below, both ends present, only 2 above
+    const launch = M.levelOptions(86, 54);
+    expect(launch[0]).toBe(54);
+    expect(launch).toContain(86);
+    expect(launch.filter((b) => b < 86).length).toBeLessThanOrEqual(8);
+    expect(launch.at(-1)).toBe(88);
+    expect([...launch].sort((a, b) => a - b)).toEqual(launch);
+    // a floor above the required level cannot happen; the function still answers sanely
+    expect(M.levelOptions(54, 60)[0]).toBe(54);
+  });
+  it('soonestLevel: the lock that is ready first, waiting for the level and solving in parallel', () => {
+    const wait = (b: number) => Math.max(0, (86 - b) * 240); // level falls one bit per 240 s from 86
+    expect(M.soonestLevel([], wait, null)).toBeNull();
+    expect(M.soonestLevel([86, 54, 70], wait, null)).toBe(54); // no speed known: the smallest lock
+    // a device that needs 1 s at 54 bits and doubles every 2 bits... the best is where both times meet
+    const solve = (b: number) => 2 ** ((b - 54) / 2);
+    const best = M.soonestLevel([54, 58, 62, 66, 70, 74, 78, 82, 86], wait, solve)!;
+    expect(best).toBe(74); // wait 2,880 s, solve 1,024 s; 78 would be 1,920 s wait but 4,096 s solve
+    expect(Math.max(wait(best), solve(best))).toBeLessThan(Math.max(wait(54), solve(54)));
+    // a very slow device: the floor
+    expect(M.soonestLevel([54, 58, 62], wait, (b) => 1e6 * 2 ** (b - 54))).toBe(54);
+    // ties go to the smaller lock
+    expect(M.soonestLevel([60, 56], () => 0, () => 5)).toBe(56);
+  });
+  it('mintOpenOnChain: only when the newest block is at or after MINT_START', () => {
+    expect(M.mintOpenOnChain(999, 1000)).toBe(false);
+    expect(M.mintOpenOnChain(1000, 1000)).toBe(true);
+    expect(M.mintOpenOnChain(1001, 1000)).toBe(true);
+  });
+});
+

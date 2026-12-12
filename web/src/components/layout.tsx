@@ -32,8 +32,8 @@ export function Layout({ path, children }: { path: string; children: ReactNode }
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>
         Skip to content
       </a>
-      {d.network.testnet ? (
-        <div className="testnet-strip" role="note">
+      {__TESTNETS__ && d.network.testnet ? (
+        <div className="net-strip" role="note">
           <div className="wrap">
             <b>TESTNET</b>
             <span>{d.network.name}. Test ETH only. The contracts are unaudited; the testnet versions include a sweep for the deployer.</span>
@@ -54,7 +54,7 @@ export function Layout({ path, children }: { path: string; children: ReactNode }
             ))}
           </nav>
           <span className="spacer" />
-          <span className="net-badge" title={`Chain id ${d.chainId}`}>{d.network.name}{d.network.testnet ? ' · testnet' : ''}</span>
+          <span className="net-badge" title={`Chain id ${d.chainId}`}>{d.network.name}{__TESTNETS__ && d.network.testnet ? ' · testnet' : ''}</span>
           <span className="wallet-slot">
             <Suspense fallback={<button className="btn small" disabled>Connect wallet</button>}>
               <HeaderWallet />
@@ -92,8 +92,11 @@ function Footer() {
               <span><b>PQ</b>uantum</span>
             </div>
             <p style={{ marginTop: 12 }}>
-              Proof of work on Ethereum: break a small elliptic-curve lock in your browser, mint an NFT. The contracts are unaudited. Nothing on this site is
-              financial advice.
+              Proof of work on Ethereum: break a small elliptic-curve lock in your browser, mint an NFT.{' '}
+              {__TESTNETS__ && d.manifest.testnetVariants
+                ? 'The contracts are unaudited.'
+                : 'The contracts have no owner and no admin keys; they have had two internal security reviews and no audit by an external firm.'}{' '}
+              Nothing on this site is financial advice.
             </p>
             <p className="small footer-status" style={{ marginTop: 12 }}>
               <Suspense fallback={<>Reading {d.network.name}…</>}>

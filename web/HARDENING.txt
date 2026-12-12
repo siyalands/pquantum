@@ -201,7 +201,12 @@ Severity / finding / resolution
           everyone else it is the not-found page, it has no link anywhere, and its code is a separate chunk fetched
           only for the deployer. This is presentation only, not access control: openPool() is permissionless
           on-chain and the code is in the public bundle; hiding it protects nothing and nothing needs protecting.
-          It offers only openPool(); no sweep or other privileged action. Tested (unit + browser).
+          It offers openPool() and the hook's three maintenance calls withdrawProject(), buyback() and
+          unwrapRoyalties(). All four are permissionless on-chain: anyone can send them from any tool, at any
+          time, and the page adds no right. None takes an argument or ETH and none pays the caller
+          (withdrawProject() always pays the immutable PROJECT address). The transaction guard allows exactly
+          these four names on the hook address, without arguments. No sweep or other privileged action is
+          offered. Tested (unit + browser).
 
 Final CSP (vercel.json, applies to every path; workers get it from their own response):
   default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'

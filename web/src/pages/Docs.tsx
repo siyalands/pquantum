@@ -135,14 +135,14 @@ function DocsPage() {
           <p>
             The hook receives ETH from mints, trade fees and royalties. 25 % of every inflow is the project share; 75 % is the launch reserve before the
             opening and the buyback queue after it. Once {formatInt(c.tradingOpensAt)} NFTs exist, anyone can open the pool by calling openPool() on the hook: the whole reserve and reserve ÷ {formatEth(d.launchPrice)} newly minted PQ become one
-            full-range position at {formatEth(d.launchPrice)} per PQ. That liquidity cannot be removed on mainnet. The trade fee is taken in ETH: 50 % at
+            full-range position at {formatEth(d.launchPrice)} per PQ. That liquidity cannot be removed{__TESTNETS__ && d.manifest.testnetVariants ? ' on mainnet' : ''}. The trade fee is taken in ETH: 50 % at
             the opening, falling to 5 % within 60 seconds. The queue buys PQ inside later swaps and burns it, at most 1/125 of the pool's ETH per block and at
             most a 1 % price move per block. It is not guaranteed price support: a large queue can be captured by trading across many blocks.
           </p>
 
           <H id="contracts">Contracts</H>
           <p>
-            {d.network.name} (chain id {d.chainId}){d.manifest.testnetVariants ? ', testnet variants' : ''}. Deployed at {formatUtc(d.manifest.deployTimestamp)}.
+            {d.network.name} (chain id {d.chainId}){__TESTNETS__ && d.manifest.testnetVariants ? ', testnet variants' : ''}. Deployed at {formatUtc(d.manifest.deployTimestamp)}.
             {p.data ? <> {formatInt(p.data.totalMinted)} NFTs minted so far.</> : null}
           </p>
           <dl className="kv small" style={{ margin: '8px 0 24px' }}>
@@ -153,20 +153,19 @@ function DocsPage() {
             <dt>Primes</dt><dd><AddressLink address={d.manifest.addresses.primes} full /></dd>
             <dt>PoolManager</dt><dd><AddressLink address={d.manifest.addresses.poolManager} full /> (Uniswap v4)</dd>
             <dt>Project share to</dt><dd><AddressLink address={d.manifest.addresses.project} full /></dd>
-            {d.manifest.addresses.sweeper && d.manifest.testnetVariants ? (<><dt>Sweeper</dt><dd><AddressLink address={d.manifest.addresses.sweeper} full /></dd></>) : null}
+            {__TESTNETS__ && d.manifest.addresses.sweeper && d.manifest.testnetVariants ? (<><dt>Sweeper</dt><dd><AddressLink address={d.manifest.addresses.sweeper} full /></dd></>) : null}
             <dt>Pool id</dt><dd className="mono break">{d.manifest.pool.poolId}</dd>
           </dl>
           <p>
-            The mainnet contracts have no owner, admin, pause, proxy or setter; every number is a constant or set once in the constructor.
-            {d.manifest.testnetVariants
-              ? ' This deployment uses the testnet variants: they add sweep(), callable only by the sweeper address, which takes back the test ETH and removes the pool liquidity before a redeployment. After a sweep the deployment is retired.'
-              : ''}
+            {__TESTNETS__ && d.manifest.testnetVariants
+              ? 'The mainnet contracts have no owner, admin, pause, proxy or setter; every number is a constant or set once in the constructor. This deployment uses the testnet variants: they add sweep(), callable only by the sweeper address, which takes back the test ETH and removes the pool liquidity before a redeployment. After a sweep the deployment is retired.'
+              : 'These contracts have no owner, admin, pause, proxy or setter; every number is a constant or set once in the constructor. Nobody, the project included, can withdraw the ETH they hold, remove the pool liquidity or change a rule.'}
           </p>
 
           <H id="risks">Risks</H>
           <ul>
             <li>The contracts have had two security reviews but no audit by an external firm. Bugs can lose funds.</li>
-            {d.network.testnet ? <li>This is a testnet. Test ETH has no value, and the deployment can be swept and replaced at any time.</li> : null}
+            {__TESTNETS__ && d.network.testnet ? <li>This is a testnet. Test ETH has no value, and the deployment can be swept and replaced at any time.</li> : null}
             <li>Nothing can be changed or paused after deployment, including mistakes.</li>
             <li>Mining time is random. Another miner can take the block you wanted; a failed mint costs gas, and your solution is kept for another try.</li>
             <li>The builder of the block after your mint block can choose your NFT's seed, and so its traits; a miner who is or pays a block builder can pick rare tiers. Ordinary miners cannot. Rarity is decoration only (accepted risk, SPEC 22.1).</li>

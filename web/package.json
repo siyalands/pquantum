@@ -12,6 +12,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check:rpc": "node scripts/check-rpc.mjs",
+    "prelaunch": "node scripts/prelaunch.mjs",
     "measure": "node scripts/measure.mjs"
   },
   "dependencies": {

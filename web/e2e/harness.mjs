@@ -58,6 +58,7 @@ export async function launch(opts) {
   });
   const txLog = []; // every transaction the site handed to the wallet
   const blocked = new Set();
+  const rpcErrors = [];
   let clockOffsetMs = 0;
 
   /** Moves the fork's time forward and the clock of every open page with it. */
@@ -104,7 +105,10 @@ export async function launch(opts) {
           const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
           if (req.method() === 'OPTIONS') return void (await req.respond({ status: 204, headers: cors }));
           const r = await fetch(opts.forkRpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: req.postData() ?? '' });
-          return void (await req.respond({ status: r.status, headers: { ...cors, 'content-type': 'application/json' }, body: await r.text() }));
+          const body = await r.text();
+          // JSON-RPC errors the fork answered to the page (reverts of simulations included), for diagnosis
+          if (body.includes('"error"')) { rpcErrors.push({ at: Date.now(), request: (req.postData() ?? '').slice(0, 300), response: body.slice(0, 400) }); if (rpcErrors.length > 200) rpcErrors.shift(); }
+          return void (await req.respond({ status: r.status, headers: { ...cors, 'content-type': 'application/json' }, body }));
         }
         if (opts.publicRpcOrigins.includes(u.origin)) { blocked.add(u.origin); return void (await req.abort('failed')); }
         await req.continue();
@@ -260,7 +264,7 @@ export async function launch(opts) {
     return txLog;
   }
 
-  return { browser, rpc, txLog, blocked, newSession, warp, syncClock, settle, close: () => browser.close() };
+  return { browser, rpc, txLog, blocked, rpcErrors, newSession, warp, syncClock, settle, close: () => browser.close() };
 }
 
 export const loadJson = (file) => JSON.parse(readFileSync(file, 'utf8'));

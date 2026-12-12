@@ -12,12 +12,17 @@
 // Run by `npm run dev` and `npm run build`; safe to run any time. A manifest dropped into
 // contracts/integration/deployments/ (for example 1.json for mainnet) is picked up on the next run.
 // Dry-run manifests are never copied. The local anvil manifest (31337) is copied only with SYNC_LOCAL=1.
+//
+// The published set (src/config/published.mjs): once a mainnet manifest (1.json) exists, public/deployments/,
+// public/abi/ and the agent guides describe mainnet only (no testnet manifest, no Testnet* ABI). src/generated/ keeps
+// every manifest, for `npm run dev`; a production build leaves the others out of the bundle by the same rule.
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import subsetFont from 'subset-font';
 import { buildLlms } from './llms.mjs';
+import { publishedChainIds } from '../src/config/published.mjs';
 
 const web = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = join(web, '..');
@@ -44,6 +49,9 @@ for (const f of readdirSync(depDir)) {
   if (write(out('deployments', f), JSON.stringify(m, null, 2) + '\n')) changed.push(`deployments/${f}`);
 }
 for (const f of readdirSync(out('deployments'))) if (!wanted.has(f)) rmSync(out('deployments', f));
+const published = new Set(publishedChainIds([...wanted].map((f) => Number(f.slice(0, -5)))).map((id) => `${id}.json`));
+const publishedManifests = Object.fromEntries([...published].map((f) => [f, JSON.parse(readFileSync(out('deployments', f), 'utf8'))]));
+const testnetAbis = Object.values(publishedManifests).some((m) => m.testnetVariants);
 
 // ---------------------------------------------------------------- ABIs
 const abiDir = join(repo, 'contracts', 'integration', 'abi');
@@ -59,20 +67,21 @@ if (write(out('abi.ts'), abiTs)) changed.push('abi.ts');
 // from the site itself so they always match the build that shows the addresses.
 const pubAbi = join(web, 'public', 'abi');
 mkdirSync(pubAbi, { recursive: true });
-for (const f of ['Collection', 'TestnetCollection', 'Hook', 'TestnetHook', 'Token', 'Renderer']) {
+const pubAbiFiles = ['Collection', ...(testnetAbis ? ['TestnetCollection'] : []), 'Hook', ...(testnetAbis ? ['TestnetHook'] : []), 'Token', 'Renderer'];
+for (const f of readdirSync(pubAbi)) if (!pubAbiFiles.includes(f.replace(/\.json$/, ''))) { rmSync(join(pubAbi, f)); changed.push(`removed public/abi/${f}`); }
+for (const f of pubAbiFiles) {
   const abi = JSON.parse(readFileSync(join(abiDir, `${f}.json`), 'utf8'));
   if (write(join(pubAbi, `${f}.json`), JSON.stringify(abi, null, 1) + '\n')) changed.push(`public/abi/${f}.json`);
 }
 const pubDep = join(web, 'public', 'deployments');
 mkdirSync(pubDep, { recursive: true });
-for (const f of readdirSync(pubDep)) if (!wanted.has(f)) rmSync(join(pubDep, f));
-for (const f of wanted) if (write(join(pubDep, f), readFileSync(out('deployments', f), 'utf8'))) changed.push(`public/deployments/${f}`);
+for (const f of readdirSync(pubDep)) if (!published.has(f)) { rmSync(join(pubDep, f)); changed.push(`removed public/deployments/${f}`); }
+for (const f of published) if (write(join(pubDep, f), readFileSync(out('deployments', f), 'utf8'))) changed.push(`public/deployments/${f}`);
 
 // ---------------------------------------------------------------- agent guide (llms.txt)
 // Generated from the manifests and ABIs above and verified against docs/SPEC.md; throws (fails the build) on drift.
 {
-  const manifests = Object.fromEntries([...wanted].map((f) => [f, JSON.parse(readFileSync(out('deployments', f), 'utf8'))]));
-  const { llms, full } = buildLlms({ web, repo, manifests });
+  const { llms, full } = buildLlms({ web, repo, manifests: publishedManifests });
   if (write(join(web, 'public', 'llms.txt'), llms)) changed.push('public/llms.txt');
   if (write(join(web, 'public', 'llms-full.txt'), full)) changed.push('public/llms-full.txt');
 }
@@ -123,4 +132,4 @@ const curves = JSON.parse(readFileSync(join(repo, 'miner', 'testdata', 'curves.j
 const pick = curves.filter((c) => c.bits === 64 || c.bits === 96 || c.bits === 128);
 if (write(out('bench-curves.json'), JSON.stringify(pick, null, 1) + '\n')) changed.push('bench-curves.json');
 
-console.log(`sync: ${wanted.size} deployment manifest(s) [${[...wanted].join(', ')}]` + (changed.length ? `; updated ${changed.join(', ')}` : '; up to date'));
+console.log(`sync: ${wanted.size} deployment manifest(s) [${[...wanted].join(', ')}], published [${[...published].join(', ')}]` + (changed.length ? `; updated ${changed.join(', ')}` : '; up to date'));

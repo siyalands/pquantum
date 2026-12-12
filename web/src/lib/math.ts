@@ -102,6 +102,42 @@ export function acceptedAt(level: number, s: ControllerState, e: number, now: nu
   return hi;
 }
 
+/**
+ * Levels to offer for a new lock (ascending). From the required level up to `above` bits more (a larger lock stays
+ * valid when others mint first), and, while the level is above the floor and falling (after the opening it starts at
+ * LAUNCH_BITS, far above anything a browser breaks), at most `maxBelow` levels between the floor and the required one:
+ * a lock below the required level is solved first and minted when the level has fallen to it.
+ */
+export function levelOptions(required: number, floor: number, above = 6, maxBelow = 8): number[] {
+  const lo = Math.max(MIN_BITS, Math.min(floor, required));
+  const top = Math.min(MAX_BITS, required);
+  const out = new Set<number>();
+  const gap = top - lo;
+  const step = Math.max(1, Math.ceil(gap / maxBelow));
+  for (let b = lo; b < top; b += step) out.add(b);
+  const up = gap > maxBelow ? Math.min(above, 2) : above;
+  for (let b = Math.max(MIN_BITS, required); b <= Math.min(MAX_BITS, required + up); b++) out.add(b);
+  return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * While the level is falling towards the floor: the level whose lock is ready soonest, counting both the time until
+ * the level reaches it (`waitSeconds`, 0 when it is accepted now) and the time to solve it (`solveSeconds`, the
+ * 9-in-10 time). Ties go to the smaller lock. Without a speed measurement (`solveSeconds` null) the lowest level.
+ */
+export function soonestLevel(levels: number[], waitSeconds: (bits: number) => number, solveSeconds: ((bits: number) => number) | null): number | null {
+  if (!levels.length) return null;
+  const sorted = [...levels].sort((a, b) => a - b);
+  if (!solveSeconds) return sorted[0];
+  let best = sorted[0];
+  let bestT = Infinity;
+  for (const b of sorted) {
+    const t = Math.max(waitSeconds(b), solveSeconds(b));
+    if (t < bestT) { best = b; bestT = t; }
+  }
+  return best;
+}
+
 /** Seconds until the controller next lowers requiredBits by one, if nobody mints (Infinity at the floor). */
 export function nextDropIn(s: ControllerState, e: number, now: number): number {
   const req = requiredBits(s, e, now);
@@ -152,6 +188,13 @@ export function chainTime(blockTimestamp: number | null, observedAtLocal: number
   const clamped = Number.isFinite(elapsed) ? Math.min(MAX_PROJECTION, Math.max(0, elapsed)) : 0;
   return blockTimestamp + clamped;
 }
+
+/**
+ * SPEC 8.2 step 1: a mint needs block.timestamp >= MINT_START. Block timestamps only increase, so once the newest
+ * block is at or past MINT_START every later block is too, and a mint sent now cannot revert with NotStarted. The
+ * site hands a mint to the wallet only then (and only after the simulation on the pending block passed as well).
+ */
+export const mintOpenOnChain = (newestBlockTimestamp: number, mintStart: number) => newestBlockTimestamp >= mintStart;
 
 /** capAt(sqrt) in wei (SPEC 15.6). */
 export function capAt(liquidity: bigint, sqrtPriceX96: bigint, divisor = 125n): bigint {

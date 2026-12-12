@@ -40,7 +40,7 @@ export function ConnectButton({ compact = false }: { compact?: boolean }) {
             <dt>Wallet</dt>
             <dd>{connector?.name ?? 'Browser wallet'}</dd>
             <dt>Network</dt>
-            <dd>{chainId === d.chainId ? d.network.name : `chain ${chainId ?? 'unknown'} (this site uses ${d.network.name})`}</dd>
+            <dd>{chainId === d.chainId ? d.network.walletName : `chain ${chainId ?? 'unknown'} (this site uses ${d.network.walletName})`}</dd>
           </dl>
         </Dialog>
       </>
@@ -66,7 +66,7 @@ export function ConnectDialog({ open, onClose }: { open: boolean; onClose: () =>
       <div className="stack">
         {list.length === 0 ? (
           <p className="small">
-            No browser wallet was found. Install a wallet extension that supports Ethereum, add the {d.network.name} network to it, and reload this page.
+            No browser wallet was found. Install a wallet extension that supports Ethereum{__TESTNETS__ && d.network.testnet ? `, add the ${d.network.name} network to it,` : ''} and reload this page.
             Reading the chain works without a wallet.
           </p>
         ) : (
@@ -95,6 +95,9 @@ export function ConnectDialog({ open, onClose }: { open: boolean; onClose: () =>
   );
 }
 
+const OTHER_CHAINS: Record<number, string> = { 1: 'Ethereum mainnet', 10: 'OP Mainnet', 56: 'BNB Chain', 137: 'Polygon', 8453: 'Base', 42161: 'Arbitrum One' };
+const otherChainName = (id: number) => OTHER_CHAINS[id] ?? `another network (chain id ${id})`;
+
 /** Banner shown when the wallet is connected to another chain than the site's deployment. */
 export function WrongNetworkBanner() {
   const { isConnected, chainId } = useConnection();
@@ -105,10 +108,10 @@ export function WrongNetworkBanner() {
     <div className="banner floating" role="region" aria-label="Network">
       <div className="wrap">
         <span>
-          Your wallet is on chain {chainId}. This site shows PQuantum on <b>{d.network.name}</b>; transactions need that network.
+          Your wallet is on {otherChainName(chainId)}. PQuantum is on <b>{d.network.walletName}</b> (chain id {d.chainId}); transactions need that network.
         </span>
         <button className="btn small" onClick={() => sw.mutate({ chainId: d.chainId })} disabled={sw.isPending}>
-          {sw.isPending ? 'Confirm in your wallet…' : `Switch to ${d.network.name}`}
+          {sw.isPending ? 'Confirm in your wallet…' : `Switch to ${d.network.walletName}`}
         </button>
         {sw.error ? <span className="small" role="alert">{explainError(sw.error)}</span> : null}
       </div>

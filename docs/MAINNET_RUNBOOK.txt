@@ -261,7 +261,7 @@ Then, by hand:
     (uint256,uint256,uint256,uint256,uint256,uint256)" <miner> 54 0 <counter>` must equal the miner
     library's derivation for chain id 1 and this collection address, for three inputs. No tool does this
     for chain id 1 yet (tools/e2e_live.mjs refuses mainnet on purpose). The practical proof is the site:
-    section 7 step 5.
+    section 7.2 step 5.
   - Explorer source verification of the five contracts (two compilers: core solc 0.8.35 / osaka / 200 runs
     / via-IR; market solc 0.8.26 / cancun / 44,444,444 runs / via-IR; the hook is a CREATE2 child of
     0x4e59b44847b379578588920cA78FbF26c0B4956C). NOT rehearsed, never attempted on any network.
@@ -269,37 +269,104 @@ Then, by hand:
     (contracts/integration/broadcast/ is git-ignored; keep a copy of broadcast/Deploy.s.sol/1/).
 
 
-7. PUBLISH THE ADDRESSES
-------------------------
+7. PUBLISH THE ADDRESSES: THE SITE
+----------------------------------
 Only after verify() has passed. Nothing below can be done before deployments/1.json exists.
+The site is switched by TWO committed changes and one push (the host builds from Git): the manifest, and one
+word in web/site.config.json. No host setting has to change on the day.
 
+7.1 What the site does by itself once contracts/integration/deployments/1.json exists
+  - Mainnet becomes the ONLY network of the published site (rule: web/src/config/published.mjs). The
+    production bundle, web/public/deployments/, web/public/abi/ and llms.txt / llms-full.txt then describe
+    chain id 1 alone: no TESTNET strip, no "Sepolia", no network selector, etherscan.io links, the wallet is
+    asked for "Ethereum mainnet", the ABIs are Collection/Hook (manifest.testnetVariants = false), the
+    admin page has no sweep. `npm run dev` still shows Sepolia next to mainnet for development.
+  - Before MINT_START the Home and Mine pages count down to it on chain time (newest block + elapsed), not
+    on the visitor's clock. Locks can be mined in advance and are kept (SPEC 8.2, 9, 21.4: a lock depends
+    only on chain id, collection, miner, level, serial and counter, and never expires); the mint button is
+    locked until the chain has reached MINT_START, so no transaction can revert NotStarted. At MINT_START
+    the level is 86 bits and falls by one bit every 4 minutes to 54; the page shows when each level is
+    accepted and changes to "open" without a reload.
+
+7.2 The switch (in this order)
   1. ABIs (unchanged unless the contracts changed):   cd contracts/integration && python3 tools/export_abi.py
-  2. The site reads contracts/integration/deployments/1.json by itself: `npm run sync` (run by every build)
-     copies it to web/src/generated/deployments/ and web/public/deployments/ and regenerates
-     web/public/llms.txt and llms-full.txt from the manifests and ABIs, checked against docs/SPEC.md. A
-     manifest whose constants are not the SPEC's (START_BITS 54, gate 1016, fee 500, ...) stops the build.
-  3. Build and test the full site locally:
-         cd web
+  2. cd web && npm run sync
+     Copies the manifest to web/src/generated/deployments/1.json and web/public/deployments/1.json,
+     REMOVES web/public/deployments/11155111.json and web/public/abi/Testnet*.json (published set),
+     and regenerates web/public/llms.txt and llms-full.txt for mainnet, checked against docs/SPEC.md. A
+     manifest whose constants are not the SPEC's (START_BITS 54, gate 1016, fee 500, ...) stops here.
+  3. In web/site.config.json change exactly one value:
+         "siteMode": "soon"      ->      "siteMode": "app"
+     Leave "tradeUrl" as it is ({ "1": "" } = no trade link).
+  4. Build and check locally (no environment variables):
          npm test
-         VITE_SITE_MODE=app VITE_DEFAULT_CHAIN_ID=1 npm run build
-     Rehearsed with the rehearsal manifest: the build passes, dist/deployments/1.json exists, llms.txt
-     lists "Ethereum (chain id 1): deployed". The Sepolia manifest stays selectable as a second network
-     unless contracts/integration/deployments/11155111.json is removed.
-  4. Dedicated RPC (owner decision, section 9): VITE_RPC_URLS_1=<https url, key restricted to the site's
-     origin>, and add its origin to connect-src in web/vercel.json, or the build fails.
-  5. Before changing the public site, serve the build locally (`node scripts/serve-dist.mjs 4173`) and check
-     on chain id 1: the addresses shown equal deployments/1.json; the start time shown is MINT_START; and
-     a lock mined in the page for this deployment, sent as a mint simulation (eth_call) before MINT_START,
-     reverts NotStarted and for no other reason (this is checklist point 7 in practice: a wrong lock
-     derivation would fail earlier with another error). NOT rehearsed in app mode on chain id 1.
-  6. On the host set VITE_SITE_MODE=app and VITE_DEFAULT_CHAIN_ID=1 (and the RPC variable) in the build
-     environment and deploy the frozen commit plus the manifest commit. Default builds stay "soon".
-  7. After the deploy, fetch /deployments/1.json, /llms.txt and /llms-full.txt from the public site and
-     compare the three addresses with deployments/1.verified.json.
+         npm run build
+         npm run prelaunch
+     prelaunch reads the manifest and dist/ and must end with "READY." (exit code 0). It checks: chain id 1
+     and the ownerless contracts; the full site and the card without SOON; only 1.json published and equal
+     to the manifest; the addresses in the bundle; no "Sepolia"/"testnet" wording; llms files; the CSP
+     against the RPC list; no user name, host name, local path, repository link or e-mail address in any
+     file. If it prints FAIL, do not push.
+  5. Look at it: `node scripts/serve-dist.mjs 4173`, open http://127.0.0.1:4173 with a wallet on mainnet.
+     The addresses in the footer equal deployments/1.json; the countdown ends at MINT_START. Optional, as
+     checklist point 7 in practice: mine a 54-bit lock in the page, copy "Calldata" from "Show details" and
+     run  cast call <collection> <calldata> --value 0.000069ether --from <your address>  : before
+     MINT_START it must revert NotStarted (0x6f312cbd) and for no other reason.
+  6. Commit and push (ask before pushing; this publishes):
+         git add contracts/integration/deployments/1.json contracts/integration/deployments/1.verified.json \
+                 web/site.config.json web/src/generated web/public
+         git commit -m "Mainnet deployment; site in app mode"
+         git push
+     The host builds that commit. The host's build environment must NOT define VITE_SITE_MODE (it would
+     override site.config.json) and needs no VITE_DEFAULT_CHAIN_ID. Check both once, days before.
+  7. Verify the live site (replace nothing by hand; these read only):
+         curl -s https://pquantum.xyz/deployments/1.json | diff - contracts/integration/deployments/1.json
+         curl -s https://pquantum.xyz/llms.txt | grep "chain id 1): deployed"
+         curl -sI https://pquantum.xyz/og.png | head -1
+         curl -s https://pquantum.xyz/ | grep -o 'assets/index-[^"]*\.js'      (then fetch that file and
+              grep it for the collection address: it must be there, and "Sepolia" must not)
+     The bundle check itself is step 4: the host builds the pushed commit with the same command, so run
+     `npm run build && npm run prelaunch` once more on a clean checkout of exactly that commit if in doubt.
+     prelaunch derives the personal patterns (user name, host name, home directory, git identity) from the
+     machine it runs on and prints only the kind of match. Never debug the live site by printing the whole
+     `import.meta.env`; the code reads only named VITE_ keys, and it must stay that way.
   8. Announce the addresses and MINT_START together, from the project's own channels. The owner chooses
-     MINT_START; nothing in the contracts or the script asks for a particular lead time.
-  9. After the gate (1,016 mints) anyone may call openPool(); the project sends it if nobody has. Trading
-     and the 60 s fee decay start with that transaction.
+     MINT_START; nothing in the contracts or the script asks for a particular lead time. A few minutes are
+     enough for the site: steps 2 to 7 took under ten minutes in the rehearsal, most of it the host's build.
+
+7.3 Roll back to the coming-soon page
+     In web/site.config.json set "siteMode" back to "soon", commit, push. (Or, faster, promote the previous
+     deployment in the host's dashboard.) The contracts are unaffected: minting continues on chain and
+     through any other client; only this site's pages are withdrawn.
+
+7.4 Later: a dedicated (paid) RPC, only if the public list is not enough
+     Host build environment:  VITE_RPC_URLS_1=<https url>   (comma-separated list allowed; the key must be
+     restricted to the origin https://pquantum.xyz at the provider, because it ships in the public bundle).
+     Same commit: add the URL's origin to connect-src in web/vercel.json. The build stops if the two do
+     not match. Redeploy. The public endpoints stay behind it as failover. Checked on 2026-12-12 with
+     `npm run check:rpc`: all 7 public mainnet endpoints of web/src/config/rpc-endpoints.json passed.
+
+7.5 Later: the trade link, after the pool is open
+     The site has no swap form. In web/site.config.json set
+         "tradeUrl": { "1": "https://app.uniswap.org/swap?chain=mainnet&outputCurrency=<token address>" }
+     (https only; host app.uniswap.org or fomo.family; anything else stops the build). Commit, push. The
+     Token page then shows "Trade PQ", opening in a new tab, and only while the pool is open. "" removes it.
+
+7.6 The pool and the hook's maintenance calls
+     After the gate (1,016 mints) anyone may call openPool(); the project sends it if nobody has. Trading
+     and the 60 s fee decay start with that transaction. The page https://pquantum.xyz/#/admin appears only
+     for the deployer wallet (presentation only, see web/HARDENING.txt) and offers "Open pool" plus three
+     calls that are just as permissionless: "Withdraw project share" (withdrawProject(): pays projectDue()
+     to PROJECT, never to the caller), "Run buyback" (buyback(): only useful in quiet periods, swaps do it
+     themselves) and "Unwrap royalties" (unwrapRoyalties(): turns WETH held by the hook into accounted ETH).
+
+7.7 What the rehearsal covered and what it did not
+     Covered on anvil forks of mainnet (hardfork osaka), real Deploy.s.sol, dev keys, the site built by
+     steps 2 to 4 in a scratch copy: everything in 7.1, mint/reveal/claim/burn, three accounts, wrong
+     network, rejected signature, the gate, openPool() and the three maintenance calls from the admin page,
+     the trade link. Scripts: web/e2e/m1_mainnet.mjs and web/e2e/a2_gate_ui.mjs (see docs/E2E_REPORT.txt).
+     NOT covered: real wallets (MetaMask, mobile), the host's own build of the launch commit, the public
+     RPC endpoints under launch load, gas after a network upgrade later than the fork's rules.
 
 
 8. FAILURE MODES
@@ -404,15 +471,15 @@ Every line must be "go". The first four are decisions only the owner can make.
   G-5  Private transaction endpoint chosen and its limits checked (2.6).
   G-6  D is fresh (nonce 0, no code) and its key exists in one place.
   G-7  PROJECT receives ETH on mainnet.
-  G-8  The site builds in app mode with a mainnet manifest (rehearsed, section 7 step 3) and the host's
-       build variables are prepared but not yet switched.
+  G-8  The site builds in app mode with a mainnet manifest and `npm run prelaunch` passes (rehearsed,
+       section 7.2); the host's build environment defines no VITE_SITE_MODE.
   G-9  Someone other than the person typing reads sections 5 and 6 along on the day.
 
   AFTER THE BROADCAST
   A-1  verify() printed "checklist 27.5 passed against chain state" before MINT_START.
   A-2  After MINT_START nothing can be changed, and a wrong deployment can only be abandoned before
        minting starts. So run verify() before announcing anything.
-  A-3  Site published in app mode, public manifest equals deployments/1.verified.json (section 7 step 7).
+  A-3  Site published in app mode, public manifest equals deployments/1.verified.json (section 7.2 step 7).
 
   KNOWN AND ACCEPTED (not blockers; see SPEC 22.1 and 25)
   - Block builders can influence a token's seed (trait tier); cross-block exposure of the buyback queue;

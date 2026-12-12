@@ -76,8 +76,9 @@ export default function Builders() {
   const a = m.addresses;
   const c = m.constants;
   const base = typeof location !== 'undefined' ? location.origin + location.pathname.replace(/[^/]*$/, '') : 'https://pquantum.xyz/';
-  const cAbiFile = m.testnetVariants ? 'TestnetCollection.json' : 'Collection.json';
-  const hAbiFile = m.testnetVariants ? 'TestnetHook.json' : 'Hook.json';
+  const variants = __TESTNETS__ && m.testnetVariants;
+  const cAbiFile = variants ? 'TestnetCollection.json' : 'Collection.json';
+  const hAbiFile = variants ? 'TestnetHook.json' : 'Hook.json';
   const live = useReadContract({ address: d.hook.address, abi: d.hook.abi as Abi, functionName: 'poolKey', chainId: d.chainId, query: { staleTime: Infinity } });
   const key = live.data as readonly [string, string, number, number, string] | undefined;
   const cAbi = d.collection.abi as readonly unknown[];
@@ -96,9 +97,10 @@ export default function Builders() {
     <>
       <H id="b-contracts">For builders: contracts and ABIs</H>
       <p>
-        Everything is permissionless: no API key, no allowlist, no account with this site. The mainnet contracts have no owner, admin, pause, proxy or
-        setter{m.testnetVariants ? '; this testnet deployment uses the testnet variants, which add one sweep function for a fixed address' : ''}. Any
-        frontend, bot or contract can call them directly.
+        Everything is permissionless: no API key, no allowlist, no account with this site. {variants
+          ? 'The mainnet contracts have no owner, admin, pause, proxy or setter; this testnet deployment uses the testnet variants, which add one sweep function for a fixed address.'
+          : 'The contracts have no owner, admin, pause, proxy or setter.'}{' '}
+        Any frontend, bot or contract can call them directly.
       </p>
       <p>
         {d.network.name}, chain id {d.chainId}. Index events from block {formatInt(m.fromBlock)} (just before the deployment).
@@ -123,9 +125,9 @@ export default function Builders() {
       <Code title="urls">{[
         `${base}deployments/${d.chainId}.json   # addresses, constants, pool key, deployment block`,
         `${base}abi/Collection.json`,
-        `${base}abi/TestnetCollection.json      # Collection + sweep (testnets)`,
+        ...(variants ? [`${base}abi/TestnetCollection.json      # Collection + sweep (testnets)`] : []),
         `${base}abi/Hook.json`,
-        `${base}abi/TestnetHook.json            # Hook + sweep (testnets)`,
+        ...(variants ? [`${base}abi/TestnetHook.json            # Hook + sweep (testnets)`] : []),
         `${base}abi/Token.json`,
         `${base}abi/Renderer.json`,
         `${base}llms.txt                       # short guide for AI agents (llms.txt convention)`,
@@ -283,7 +285,7 @@ commit     0xa704d72ebcf7d9c1951e726ca3ef0063721439ff3743c5d87aeb7e4d2818a3ad`}<
       <ul>
         <li>
           Gas: always use the node's estimate plus headroom (this site adds 50 % for mints and 25 % for everything else). Do not hard-code gas: storage
-          creation is priced differently between networks (Sepolia already runs the Glamsterdam repricing, where the same calls cost several times more).
+          creation is priced differently between networks and can be repriced by a network upgrade{__TESTNETS__ ? ' (Sepolia already runs the Glamsterdam repricing, where the same calls cost several times more)' : ''}.
         </li>
         <li>Take contract addresses only from a source you trust (the manifest of a build you verified), and check the chain id before every transaction.</li>
         <li>Show the user the target, value and calldata before asking for a signature, and simulate with eth_call first.</li>
@@ -312,7 +314,7 @@ commit     0xa704d72ebcf7d9c1951e726ca3ef0063721439ff3743c5d87aeb7e4d2818a3ad`}<
         <li>
           Opening: anyone calls openPool() on the hook once {formatInt(c.tradingOpensAt)} NFTs exist
           {p.data ? <> ({formatInt(p.data.totalMinted)} now{p.data.launched ? ', the pool is open' : ''})</> : null}. It seeds one full-range position at{' '}
-          {Number(c.launchPriceWei) / 1e18} ETH per PQ{m.testnetVariants ? ' (permanent on mainnet; the testnet sweep can remove it)' : ', which cannot be removed'}.
+          {Number(c.launchPriceWei) / 1e18} ETH per PQ{variants ? ' (permanent on mainnet; the testnet sweep can remove it)' : ', which cannot be removed'}.
         </li>
         <li>
           Routers: bound trades by amounts, not by a price limit (sqrtPriceLimitX96). A swap with exact ETH specified pays the fee on the specified amount
@@ -335,7 +337,7 @@ commit     0xa704d72ebcf7d9c1951e726ca3ef0063721439ff3743c5d87aeb7e4d2818a3ad`}<
       <ul>
         <li>The contracts have had two security reviews during development (SPEC v1.2 implements their fixes) but no audit by an external firm. Use them at your own risk.</li>
         <li>Accepted risk: whoever builds the block after a mint can choose that token's seed, and so its traits (art and rarity only; no ETH at risk).</li>
-        <li>{d.network.testnet ? 'These are testnet addresses. Mainnet addresses will be published on this page when the contracts are deployed there.' : 'These are the mainnet addresses.'}</li>
+        <li>{__TESTNETS__ && d.network.testnet ? 'These are testnet addresses. Mainnet addresses will be published on this page when the contracts are deployed there.' : 'These are the Ethereum mainnet addresses (chain id 1). The contracts are deployed and cannot be replaced or upgraded.'}</li>
         <li>Nothing can be changed after deployment, including mistakes.</li>
       </ul>
     </>

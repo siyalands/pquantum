@@ -6,6 +6,7 @@ import { Cells, Notice, Stat, AddressLink } from '../components/ui';
 import * as M from '../lib/math';
 import { formatBps, formatClock, formatEth, formatEthShort, formatInt, formatPQ, formatUtc } from '../lib/format';
 import { explainError } from '../lib/errors';
+import { tradeLink } from '../config/trade';
 
 export function Token() {
   return (
@@ -21,6 +22,8 @@ function TokenPage() {
   const { address } = useConnection();
   const bal = useReadContract({ address: d.token.address, abi: d.token.abi, functionName: 'balanceOf', args: address ? [address] : undefined, chainId: d.chainId, query: { enabled: !!address, refetchInterval: 30_000, staleTime: 15_000 } });
   const loading = !data || !live;
+  // Outbound link only (site.config.json, tradeUrl); shown once the pool is open. No value, no link.
+  const trade = data?.launched ? tradeLink(d.chainId) : null;
 
   if (error && !data) return <div className="wrap section"><Notice kind="error" title="Cannot read the token and the hook." action={<button className="btn small" onClick={() => refetch()}>Retry</button>}>{explainError(error)}</Notice></div>;
 
@@ -39,7 +42,7 @@ function TokenPage() {
         <h1 style={{ fontSize: 'var(--t-h2)', marginTop: 8 }}>PQ and the pool</h1>
         <p>
           PQ is an ERC-20 with no supply at deployment. It is minted in two ways only: when an NFT is burned, and once by the hook when the Uniswap v4 pool
-          opens. The pool opens when NFT {formatInt(gate)} exists; its liquidity can never be removed{d.network.testnet ? ' (on mainnet; the testnet hook has a sweep)' : ''}.
+          opens. The pool opens when NFT {formatInt(gate)} exists; its liquidity can never be removed{__TESTNETS__ && d.manifest.testnetVariants ? ' (on mainnet; the testnet hook has a sweep)' : ''}.
         </p>
       </div>
 
@@ -120,17 +123,25 @@ function TokenPage() {
         <h2 id="swap-h">Swapping</h2>
         <div className="stack" style={{ marginTop: 16 }}>
           <p>
-            This site has no swap form yet. {data && !data.launched ? 'Before the opening there is no pool, so nothing can be traded. ' : ''}
+            This site has no swap form. {data && !data.launched ? 'Before the opening there is no pool, so nothing can be traded. ' : ''}
             Once the pool is open, it trades through any Uniswap v4 router as the pool with currency0 ETH, currency1 PQ, LP fee 0, tick spacing 60 and the hook
             address below. Set an amount limit, not a price limit: the hook charges its fee on the amount you specify, so a swap stopped early by a price limit
             still pays the full fee.
           </p>
+          {trade ? (
+            <div className="row" data-testid="trade-slot">
+              <a className="btn plain" href={trade.href} target="_blank" rel="noopener noreferrer">Trade PQ</a>
+              <span className="small muted">
+                Opens {trade.host} in a new tab. That site is not run by this project: compare the token address it shows with the one below before you trade.
+              </span>
+            </div>
+          ) : null}
           <dl className="kv small" style={{ marginTop: 24 }}>
             <dt>Pool id</dt><dd className="mono break">{d.manifest.pool.poolId}</dd>
             <dt>PQ token</dt><dd><AddressLink address={d.token.address} full /></dd>
             <dt>Hook</dt><dd><AddressLink address={d.hook.address} full /></dd>
             <dt>PoolManager</dt><dd><AddressLink address={d.manifest.addresses.poolManager} full /></dd>
-            <dt>Universal Router</dt><dd><AddressLink address={d.network.uniswap.universalRouter} full /> <span className="muted">(Uniswap's, not tested with this hook)</span></dd>
+            <dt>Universal Router</dt><dd><AddressLink address={d.network.uniswap.universalRouter} full /> <span className="muted">(Uniswap's own router)</span></dd>
           </dl>
         </div>
       </section>

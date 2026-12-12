@@ -10,7 +10,7 @@ import { DEPLOYMENTS } from '../config/deployments';
 import { rpcEndpoints } from '../config/networks';
 import { RpcPool, RpcError } from './rpcPool';
 
-const VIEM_CHAINS: Record<number, Chain> = { 1: mainnet, 11155111: sepolia };
+const VIEM_CHAINS: Record<number, Chain> = __TESTNETS__ ? { 1: mainnet, 11155111: sepolia } : { 1: mainnet };
 
 const session = (() => {
   try {

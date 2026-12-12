@@ -8,6 +8,11 @@
 //
 // Usage:
 //   node e2e/mirror.mjs --out <scratch dir> --manifest <deployments/<chainId>.json> --rpc <https url>
+//        [--config-switch] [--trade-url <https url>]
+//
+// --config-switch  rehearses the launch switch of docs/MAINNET_RUNBOOK.txt: the copy's site.config.json gets
+//                  "siteMode": "app" and the build runs WITHOUT VITE_SITE_MODE and VITE_DEFAULT_CHAIN_ID.
+// --trade-url      puts an outbound trade link for this chain into the copy's site.config.json.
 //
 // VITE_RPC_URLS_<chainId> accepts https only, and an anvil fork speaks plain http on 127.0.0.1. The browser harness
 // (harness.mjs) therefore serves the https alias given here from the fork by request interception, and blocks the
@@ -60,7 +65,19 @@ if (startBits !== undefined && startBits !== 54) {
   console.log(`mirror: START_BITS ${startBits} is not the SPEC value; the copy's build check was relaxed for it (the generated llms.txt of this build is not for publication)`);
 }
 
-const env = { ...process.env, VITE_SITE_MODE: 'app', [`VITE_RPC_URLS_${chainId}`]: rpcUrl, [`VITE_RPC_LOG_RANGE_${chainId}`]: '100000', VITE_DEFAULT_CHAIN_ID: String(chainId) };
+const configSwitch = process.argv.includes('--config-switch');
+const tradeUrl = arg('trade-url');
+if (configSwitch || tradeUrl) {
+  const file = join(out, 'web', 'site.config.json');
+  const cfg = JSON.parse(readFileSync(file, 'utf8'));
+  if (configSwitch) cfg.siteMode = 'app';
+  if (tradeUrl) cfg.tradeUrl = { ...cfg.tradeUrl, [String(chainId)]: tradeUrl };
+  writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+}
+const env = { ...process.env, [`VITE_RPC_URLS_${chainId}`]: rpcUrl, [`VITE_RPC_LOG_RANGE_${chainId}`]: '100000' };
+delete env.VITE_SITE_MODE;
+delete env.VITE_DEFAULT_CHAIN_ID;
+if (!configSwitch) Object.assign(env, { VITE_SITE_MODE: 'app', VITE_DEFAULT_CHAIN_ID: String(chainId) });
 const r = spawnSync('npm', ['run', 'build'], { cwd: join(out, 'web'), env, stdio: 'inherit' });
 if (r.status !== 0) process.exit(r.status ?? 1);
 console.log(`mirror: built ${join('web', 'dist')} for chain ${chainId} with RPC ${origin}`);

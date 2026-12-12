@@ -25,7 +25,7 @@ and three small benchmark curves from the miner's test data.
 It also generates `public/llms.txt` and `public/llms-full.txt` (guidance for AI agents, `scripts/llms.mjs`) from the
 manifests and ABIs, checked against `docs/SPEC.md`; any mismatch stops the build.
 
-## Site mode (`VITE_SITE_MODE`)
+## Site mode (`site.config.json`, `VITE_SITE_MODE`)
 
 The build has two modes, chosen at build time (`src/siteMode.ts`, applied by the `pq-site-mode` plugin in
 `vite.config.ts`):
@@ -49,15 +49,42 @@ VITE_SITE_MODE=app npm run build       # full site
 VITE_SITE_MODE=soon npm run dev        # preview the soon page with hot reload
 ```
 
-On the host, set `VITE_SITE_MODE=app` in the build environment to switch to the full site. Any other value stops
-the build. The CSP in `vercel.json` cannot vary by mode; the full site's policy is a superset of what the soon page
+The committed launch switch is `site.config.json`: `"siteMode": "soon"` or `"app"` decides what a plain
+`npm run build` makes, so a push switches the hosted site. `VITE_SITE_MODE`, when set, wins over the file (keep it
+unset on the host); any other value stops the build. `npm run dev` shows the full site either way. The same file
+holds `"tradeUrl": { "<chainId>": "<url>" }`: when set, the Token page shows an outbound **Trade PQ** link (new
+tab, `rel="noopener noreferrer"`) once the pool is open; it must be https on `app.uniswap.org` or `fomo.family`
+(`src/config/published.mjs`), anything else stops the build; `""` shows nothing. The site has no swap form. The CSP in `vercel.json` cannot vary by mode; the full site's policy is a superset of what the soon page
 needs (`'self'`, plus `'wasm-unsafe-eval'` and `worker-src 'self'` for the trial), and the soon page adds a
-stricter `<meta>` CSP of its own (no RPC origins in `connect-src`). The social card
-`public/og.png` (1200 x 630) is made by `node scripts/og-image.mjs` (not part of the build).
+stricter `<meta>` CSP of its own (no RPC origins in `connect-src`). The social cards (1200 x 630) are made by
+`node scripts/og-image.mjs` (not part of the build): `public/og.png` says SOON and belongs to the coming-soon
+page; `public/og-app.png` is the card of the full site, and an app build also writes it over `dist/og.png` so
+links shared earlier lose the word SOON.
+
+## Mainnet and the published set
+
+Rule (`src/config/published.mjs`): as soon as a manifest for chain id 1 is synced, the **production build**,
+`public/deployments/`, `public/abi/` and the llms files describe Ethereum mainnet only. No TESTNET strip, no
+Sepolia wording, no network selector, no testnet ABIs; the wallet is asked for Ethereum mainnet. `npm run dev`
+keeps every synced manifest, so Sepolia stays usable for development. Without a mainnet manifest (today) the
+build publishes Sepolia exactly as before. The constant `__TESTNETS__` (vite `define`) carries the rule into
+the code; the `pq-published-set` plugin removes the other manifests and their RPC lists from the bundle.
+
+Before `MINT_START` the Home and Mine pages count down on chain time. Locks can be mined in advance (SPEC 8.2, 9,
+21.4) and are kept; the mint button stays locked until the chain has reached `MINT_START`, and the page changes
+to open without a reload. While the launch level (86 bits) falls to the floor, the Mine page lists when each
+level is accepted and suggests the lock that is ready first on this device.
+
+`npm run prelaunch [-- --manifest <file> --dist <dir>]` checks a built site against a mainnet manifest (chain id,
+ownerless variants, addresses in the bundle, no testnet wording, llms files, CSP against the RPC list, no
+personal details) and exits non-zero unless it is ready. The launch procedure is section 7 of
+`docs/MAINNET_RUNBOOK.txt`; `e2e/m1_mainnet.mjs` and `e2e/a2_gate_ui.mjs` rehearse it on a fork
+(`e2e/mirror.mjs --config-switch` builds the scratch copy the way the launch does).
 
 ## Configuration
 
-- `VITE_DEFAULT_CHAIN_ID` (default `11155111`, Sepolia). A chain appears only if a manifest exists for it.
+- `VITE_DEFAULT_CHAIN_ID`: optional. The default network is mainnet when its manifest exists, otherwise the
+  first synced manifest (today Sepolia); the variable picks another synced one (development only).
 - RPC: `src/config/rpc-endpoints.json` lists the public endpoints per chain (keyless, CORS-enabled, tested with
   `npm run check:rpc`; `logRange` is the largest eth_getLogs range each accepts, 0 = never send logs). Reads go
   through a failover pool (`src/web3/rpcPool.ts`): fastest healthy endpoint first, hedged after a short wait,

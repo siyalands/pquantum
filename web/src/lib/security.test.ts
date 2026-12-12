@@ -19,6 +19,38 @@ describe('guardTx', () => {
     expect(g({ address: coll.toUpperCase().replace('0X', '0x') })).not.toThrow();
     expect(g({ address: D[0].hook, functionName: 'openPool' })).not.toThrow();
   });
+  it('allows exactly four calls on the hook: openPool and the three maintenance calls', () => {
+    expect([...ALLOWED_FUNCTIONS.hook].sort()).toEqual(['buyback', 'openPool', 'unwrapRoyalties', 'withdrawProject']);
+    for (const functionName of ALLOWED_FUNCTIONS.hook) expect(g({ address: D[0].hook, functionName })).not.toThrow();
+    // only on the hook address, never on the collection
+    for (const functionName of ['withdrawProject', 'buyback', 'unwrapRoyalties', 'openPool']) expect(g({ functionName })).toThrow(/not an action/);
+    // nothing else of the hook's ABI: the internal buyback entry, the testnet sweep, hook callbacks, lookalikes
+    for (const functionName of ['buybackInSwap', 'sweep', 'sweepAll', 'withdraw', 'withdrawProjectTo', 'withdrawOwed', 'unwrap', 'beforeSwap', 'unlockCallback', 'claim', 'burn']) {
+      expect(g({ address: D[0].hook, functionName })).toThrow(TxGuardError);
+    }
+    // no ETH, no arguments, capped gas
+    for (const functionName of ['withdrawProject', 'buyback', 'unwrapRoyalties']) {
+      expect(g({ address: D[0].hook, functionName, value: 1n })).toThrow(/only a mint/);
+      expect(g({ address: D[0].hook, functionName, args: ['0x3333333333333333333333333333333333333333'] })).toThrow(/no argument/);
+      expect(g({ address: D[0].hook, functionName, args: [] })).not.toThrow();
+      expect(g({ address: D[0].hook, functionName, gas: TX_GAS_CAP + 1n })).toThrow(/gas/);
+      expect(g({ chainId: 1, address: D[0].hook, functionName })).toThrow(/not a PQuantum deployment/);
+    }
+  });
+  it('every hook call the guard allows exists in both hook ABIs, without inputs and non-payable', () => {
+    for (const name of ['Hook', 'TestnetHook']) {
+      const j = JSON.parse(readFileSync(join(process.cwd(), '..', 'contracts', 'integration', 'abi', `${name}.json`), 'utf8'));
+      const abi: { type: string; name?: string; inputs?: unknown[]; stateMutability?: string }[] = j.abi ?? j;
+      for (const fn of ALLOWED_FUNCTIONS.hook) {
+        const f = abi.filter((x) => x.type === 'function' && x.name === fn);
+        expect(f.length, `${name}.${fn}`).toBe(1);
+        expect(f[0].inputs?.length, `${name}.${fn} inputs`).toBe(0);
+        expect(f[0].stateMutability, `${name}.${fn}`).toBe('nonpayable');
+      }
+      for (const e of ['NothingDue', 'TransferFailed', 'TradingClosed']) expect(abi.some((x) => x.type === 'error' && x.name === e), `${name} error ${e}`).toBe(true);
+      for (const v of ['projectDue', 'queue', 'capNow']) expect(abi.some((x) => x.type === 'function' && x.name === v && x.stateMutability === 'view'), `${name}.${v}`).toBe(true);
+    }
+  });
   it('refuses other chains, targets and functions', () => {
     expect(g({ chainId: 1 })).toThrow(TxGuardError);
     expect(g({ address: '0x3333333333333333333333333333333333333333' })).toThrow(/manifest/);

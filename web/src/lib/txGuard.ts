@@ -26,7 +26,9 @@ export interface GuardRequest {
  */
 export const ALLOWED_FUNCTIONS = {
   collection: ['mint', 'reveal', 'revealMany', 'claim', 'claimMany', 'burn', 'withdraw', 'withdrawOwed', 'withdrawOwedTo', 'withdrawCredit', 'withdrawCredited', 'withdrawPayments'],
-  hook: ['openPool'],
+  // openPool and the hook's three maintenance calls (admin page). All four are permissionless on-chain, take no
+  // argument and no ETH, and pay nothing to the caller: withdrawProject sends to the immutable PROJECT address.
+  hook: ['openPool', 'withdrawProject', 'buyback', 'unwrapRoyalties'],
 } as const;
 
 export class TxGuardError extends Error {}
@@ -46,6 +48,7 @@ export function guardTx(req: GuardRequest, deployments: GuardDeployment[], o: { 
     if (args.length !== 1 || typeof to !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(to) || /^0x0{40}$/.test(to)) throw new TxGuardError('Refusing to send: the receiving address is not a valid address.');
     if (eq(to, d.collection) || eq(to, d.hook)) throw new TxGuardError('Refusing to send: the receiver is a PQuantum contract.');
   }
+  if (which === 'hook' && (req.args?.length ?? 0) !== 0) throw new TxGuardError('Refusing to send: this call takes no argument.');
   if (o.targetOnly) return;
   const value = req.value ?? 0n;
   if (value < 0n) throw new TxGuardError('Refusing to send: negative value.');

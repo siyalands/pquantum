@@ -114,7 +114,7 @@ export function useTx() {
         // Immediately before sending: ask the wallet itself which chain it is on.
         const conn = getConnection(config);
         const walletChain = conn.connector ? await conn.connector.getChainId() : undefined;
-        if (walletChain !== req.chainId) throw new Error(`Your wallet is on chain ${walletChain ?? 'unknown'}, not ${d.network.name}. Nothing was sent.`);
+        if (walletChain !== req.chainId) throw new Error(`Your wallet is on chain ${walletChain ?? 'unknown'}, not ${d.network.walletName}. Nothing was sent.`);
         if (conn.address?.toLowerCase() !== address.toLowerCase()) throw new Error('The wallet account changed. Nothing was sent.');
         hash = await writeContract(config, {
           chainId: req.chainId,

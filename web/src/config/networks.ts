@@ -18,36 +18,48 @@ export interface RpcEndpoint {
 
 export interface NetworkMeta {
   chainId: number;
+  /** Short name for labels ("Ethereum", "Sepolia"). */
   name: string;
+  /** What a wallet user is asked to switch to ("Ethereum mainnet", "the Sepolia testnet"). */
+  walletName: string;
   testnet: boolean;
   explorer: string;
+  nativeCurrency: { name: string; symbol: string; decimals: 18 };
   uniswap: { poolManager: Address; stateView: Address; universalRouter: Address };
 }
 
-export const NETWORKS: Record<number, NetworkMeta> = {
-  1: {
+const MAINNET_META: NetworkMeta = {
     chainId: 1,
     name: 'Ethereum',
     testnet: false,
+    walletName: 'Ethereum mainnet',
     explorer: 'https://etherscan.io',
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     uniswap: {
       poolManager: '0x000000000004444c5dc75cB358380D2e3dE08A90',
       stateView: '0x7ffe42c4a5deea5b0fec41c94c136cf115597227',
       universalRouter: '0x66a9893cc07d91d95644aedd05d03f95e1dba8af',
     },
-  },
+};
+
+// Testnets exist in the dev server and in builds without a mainnet manifest only (__TESTNETS__, vite.config.ts).
+const TESTNET_META: Record<number, NetworkMeta> = __TESTNETS__ ? {
   11155111: {
     chainId: 11155111,
     name: 'Sepolia',
     testnet: true,
+    walletName: 'Sepolia testnet',
     explorer: 'https://sepolia.etherscan.io',
+    nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
     uniswap: {
       poolManager: '0xE03A1074c86CFeDd5C142C4F04F1a1536e203543',
       stateView: '0xe1dd9c3fa50edb962e442f60dfbc432e24537e4c',
       universalRouter: '0x3A9D48AB9751398BbFa63ad67599Bb04e4BdF98b',
     },
   },
-};
+} : {};
+
+export const NETWORKS: Record<number, NetworkMeta> = { 1: MAINNET_META, ...TESTNET_META };
 
 /** Only https URLs without credentials; anything else is ignored (an RPC URL is fetched by every visitor). */
 export function parseRpcList(s: string | undefined | null): string[] {
@@ -72,9 +84,8 @@ export function parseRpcList(s: string | undefined | null): string[] {
 // build machine (hosting providers add their own) into the public bundle.
 const BUILD_ENV: Record<string, string | undefined> = {
   VITE_RPC_URLS_1: import.meta.env.VITE_RPC_URLS_1,
-  VITE_RPC_URLS_11155111: import.meta.env.VITE_RPC_URLS_11155111,
   VITE_RPC_LOG_RANGE_1: import.meta.env.VITE_RPC_LOG_RANGE_1,
-  VITE_RPC_LOG_RANGE_11155111: import.meta.env.VITE_RPC_LOG_RANGE_11155111,
+  ...(__TESTNETS__ ? { VITE_RPC_URLS_11155111: import.meta.env.VITE_RPC_URLS_11155111, VITE_RPC_LOG_RANGE_11155111: import.meta.env.VITE_RPC_LOG_RANGE_11155111 } : {}),
 };
 
 export function rpcEndpoints(chainId: number, env: Record<string, string | undefined> = BUILD_ENV): RpcEndpoint[] {

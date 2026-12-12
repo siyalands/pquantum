@@ -197,7 +197,11 @@ export function useLive() {
     onFloor: required <= floor,
     nextDropIn: M.nextDropIn(state, ep.epoch, t),
     idle: Math.max(0, t - s.lastMintTime),
-    started: t >= s.mintStart,
+    // Minting opens at MINT_START by block.timestamp, so "open" is decided on chain time (newest block read plus the
+    // local seconds since that read), never on the visitor's clock. Recomputed every second: the page changes from
+    // the countdown to the open state by itself.
+    started: feeT >= s.mintStart,
+    opensIn: Math.max(0, s.mintStart - feeT),
     price: M.priceOf(s.totalMinted + 1n, d.priceEpoch0),
     nextEpochPrice: M.priceOf(ep.lastId + 1n, d.priceEpoch0),
     nextFloor: M.floorBits(ep.epoch + 1, s.startBits),

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Renders the social card (Open Graph / X summary_large_image) into public/og.png, 1200 x 630, in the brand style
+// Renders the social cards (Open Graph / X summary_large_image), 1200 x 630: public/og.png for the coming-soon page
+// (label SOON) and public/og-app.png for the full site (label MAINNET; no SOON anywhere). Both in the brand style
 // of brand/x/post-announcement-1600x900.svg: Ink ground, IBM Plex Mono (the TTFs in brand/fonts, embedded), the mark
 // on its 7 x 7 field, one Lock-red label besides the lock point. Uses the installed Google Chrome through puppeteer-core.
-// Not part of the build; rerun after changing the copy:  node scripts/og-image.mjs
+// Not part of the build; rerun after changing the copy:  node scripts/og-image.mjs   (writes both files)
 import puppeteer from 'puppeteer-core';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -27,10 +28,10 @@ function field(x0, y0, cell) {
   return s;
 }
 
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+const svgFor = (label) => `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <rect width="${W}" height="${H}" fill="${C.ink}"/>
   <text x="72" y="88" font-size="20" font-weight="600" fill="${C.paper}" letter-spacing="0.12em">PQUANTUM</text>
-  <text x="1128" y="88" font-size="20" font-weight="500" fill="${C.lock}" text-anchor="end" letter-spacing="0.12em">SOON</text>
+  <text x="1128" y="88" font-size="20" font-weight="500" fill="${C.lock}" text-anchor="end" letter-spacing="0.12em">${label}</text>
   <rect x="72" y="118" width="1056" height="2" fill="${C.rule}"/>
   <text x="72" y="256" font-size="80" font-weight="600" fill="${C.paper}" letter-spacing="-0.01em" word-spacing="-0.18em">Break a lock.</text>
   <text x="72" y="350" font-size="80" font-weight="600" fill="${C.paper}" letter-spacing="-0.01em" word-spacing="-0.18em">Mint the proof.</text>
@@ -42,23 +43,26 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" 
   <text x="1128" y="572" font-size="22" font-weight="400" fill="${C.ash}" text-anchor="end">@pquantumxyz</text>
 </svg>`;
 
-const html = `<!doctype html><html><head><style>${face(400, 'IBMPlexMono-Regular.ttf')}${face(500, 'IBMPlexMono-Medium.ttf')}${face(600, 'IBMPlexMono-SemiBold.ttf')}
-html,body{margin:0;background:${C.ink}} svg{display:block} text{font-family:'IBM Plex Mono',monospace;font-variant-ligatures:none}</style></head><body>${svg}</body></html>`;
+const htmlFor = (label) => `<!doctype html><html><head><style>${face(400, 'IBMPlexMono-Regular.ttf')}${face(500, 'IBMPlexMono-Medium.ttf')}${face(600, 'IBMPlexMono-SemiBold.ttf')}
+html,body{margin:0;background:${C.ink}} svg{display:block} text{font-family:'IBM Plex Mono',monospace;font-variant-ligatures:none}</style></head><body>${svgFor(label)}</body></html>`;
 
 const browser = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--no-first-run'] });
 try {
+  for (const [file, label] of [['og.png', 'SOON'], ['og-app.png', 'MAINNET']]) {
   const page = await browser.newPage();
   await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
-  await page.setContent(html, { waitUntil: 'load' });
+  await page.setContent(htmlFor(label), { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
   const ok = await page.evaluate(() => ['400', '500', '600'].every((w) => document.fonts.check(`${w} 20px "IBM Plex Mono"`)));
   if (!ok) throw new Error('fonts did not load');
   const png = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: W, height: H } });
-  const out = join(web, 'public', 'og.png');
+  const out = join(web, 'public', file);
   writeFileSync(out, png);
   const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
-  if (w !== W || h !== H) throw new Error(`og.png is ${w}x${h}, expected ${W}x${H}`);
-  console.log(`public/og.png ${w}x${h}, ${png.length} bytes`);
+  if (w !== W || h !== H) throw new Error(`${file} is ${w}x${h}, expected ${W}x${H}`);
+  console.log(`public/${file} ${w}x${h}, ${png.length} bytes`);
+  await page.close();
+  }
 } finally {
   await browser.close();
 }
