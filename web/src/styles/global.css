@@ -116,7 +116,8 @@ main { display: block; min-height: calc(100vh - var(--header-h)); }
 @media (max-width: 900px) {
   .nav { display: none; }
   .icon-btn.menu-btn { display: inline-flex; }
-  .nav.open { display: flex; position: fixed; inset: var(--header-h) 0 0 0; background: var(--ink); flex-direction: column; align-items: stretch; padding: var(--s5) var(--gutter); gap: 0; z-index: 39; }
+  /* The header's backdrop-filter makes it the containing block of this fixed box, so the height is given explicitly. */
+  .nav.open { display: flex; position: fixed; inset: var(--header-h) 0 auto 0; height: calc(100vh - var(--header-h)); height: calc(100dvh - var(--header-h)); overflow-y: auto; background: var(--ink); flex-direction: column; align-items: stretch; padding: var(--s5) var(--gutter); gap: 0; z-index: 39; }
   .nav.open a { font-size: var(--t-lead); border-bottom: 1px solid var(--rule); min-height: 56px; }
   .header .net-badge { display: none; }
 }

@@ -3,6 +3,7 @@ import DecryptedText from '../components/reactbits/DecryptedText';
 import { Link } from '../router';
 import { MarkField, Stat } from '../components/ui';
 import { useSite } from '../state/site';
+import { marketLink, X_URL } from '../config/market';
 
 // The live numbers need the chain code; the rest of the page paints without it. The skeleton has the final layout.
 const HomeLive = lazy(() => import('./HomeLive'));
@@ -24,6 +25,7 @@ export function LiveSkeleton({ name }: { name: string }) {
 
 export function Home() {
   const d = useSite();
+  const market = marketLink(d.chainId);
 
   return (
     <>
@@ -42,6 +44,10 @@ export function Home() {
               <Link to="/mine" className="btn plain">Start mining</Link>
               <Link to="/docs" className="btn ghost plain">How it works</Link>
             </div>
+            <p className="small enter-3" style={{ marginTop: 16 }}>
+              {market ? <><a href={market.href} target="_blank" rel="noopener noreferrer">Collection on {market.name}</a><span className="muted" aria-hidden="true"> · </span></> : null}
+              <a href={X_URL} target="_blank" rel="noopener noreferrer">PQuantum on X</a>
+            </p>
           </div>
           <MarkField className="hero-field" />
         </div>

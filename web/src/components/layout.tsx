@@ -1,4 +1,4 @@
-import { marketLink } from '../config/market';
+import { marketLink, X_URL } from '../config/market';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Link } from '../router';
 import { allSites, useSite, useSetChain } from '../state/site';
@@ -26,6 +26,7 @@ export function Layout({ path, children }: { path: string; children: ReactNode }
   useEffect(() => {
     document.body.style.overflow = menu ? 'hidden' : '';
   }, [menu]);
+  const headerMarket = marketLink(d.chainId);
   const active = (to: string) => path === to || path.startsWith(to + '/') || (to === '/collection' && path.startsWith('/nft/'));
 
   return (
@@ -53,6 +54,8 @@ export function Layout({ path, children }: { path: string; children: ReactNode }
                 {n.label}
               </Link>
             ))}
+            {headerMarket ? <a href={headerMarket.href} target="_blank" rel="noopener noreferrer">{headerMarket.name}<span aria-hidden="true">&nbsp;↗</span></a> : null}
+            <a href={X_URL} target="_blank" rel="noopener noreferrer" aria-label="PQuantum on X">X<span aria-hidden="true">&nbsp;↗</span></a>
           </nav>
           <span className="spacer" />
           <span className="net-badge" title={`Chain id ${d.chainId}`}>{d.network.name}{__TESTNETS__ && d.network.testnet ? ' · testnet' : ''}</span>
@@ -119,6 +122,7 @@ function Footer() {
             <span className="label">Site</span>
             <ul>
               {market ? <li><a href={market.href} target="_blank" rel="noopener noreferrer">Collection on {market.name}</a></li> : null}
+              <li><a href={X_URL} target="_blank" rel="noopener noreferrer">PQuantum on X</a></li>
               <li><button className="linklike" onClick={() => setRpcOpen(true)}>RPC status</button></li>
               {allSites.length > 1 ? (
                 <li>

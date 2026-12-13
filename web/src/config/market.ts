@@ -3,3 +3,6 @@
 export function marketLink(chainId: number): { href: string; name: string } | null {
   return chainId === 1 ? { href: 'https://opensea.io/collection/pquantum', name: 'OpenSea' } : null;
 }
+
+/** The project's account on X. */
+export const X_URL = 'https://x.com/pquantumxyz';
