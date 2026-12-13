@@ -230,13 +230,16 @@ function NewJobPanel({ miner }: { miner?: Address }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, data, m, falling, options]);
 
-  const level = choice ?? suggestion?.level ?? live?.required ?? null;
+  // A choice made earlier that the falling level has since passed is dropped, back to the suggestion.
+  const validChoice = choice != null && !(falling && required != null && choice > required) ? choice : null;
+  const level = validChoice ?? suggestion?.level ?? live?.required ?? null;
   // The table shows the stepped options plus the suggested level, so the suggestion is always a row.
   const rows = useMemo(() => {
     const out = new Set(options);
     if (suggestion) out.add(suggestion.level);
-    return [...out].sort((a, b) => a - b);
-  }, [options, suggestion]);
+    // While the level falls, sizes above it are pointless (harder, and no sooner): they are not offered.
+    return [...out].filter((b) => !falling || required == null || b <= required).sort((a, b) => a - b);
+  }, [options, suggestion, falling, required]);
   // While the level falls, a lock that takes longer to solve than the level takes to reach the floor is pointless:
   // the smallest lock is accepted sooner than the big one is solved.
   const floorWait = live && falling ? waitFor(live.floor) : null;
@@ -281,7 +284,31 @@ function NewJobPanel({ miner }: { miner?: Address }) {
         <p className="small muted">Reading the required level…</p>
       ) : (
         <div className="stack">
-          <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+          {level != null ? (
+            <div>
+              <span className="label">{validChoice == null ? 'Recommended lock' : 'Chosen lock'}</span>
+              <p style={{ fontSize: 'var(--t-h3)', margin: '8px 0 4px' }}><b>{formatBits(level)}</b></p>
+              <p className="small">
+                {chosenSeconds != null ? <>Solved in about {formatDuration(chosenSeconds)} on this device. </> : <>Measure this device (panel on the right) for a time estimate. </>}
+                {(() => {
+                  const wait = waitFor(level);
+                  if (!Number.isFinite(wait)) return <>Not accepted in this epoch.</>;
+                  if (wait <= 0) return <>It can be minted as soon as it is solved.</>;
+                  const ready = Math.max(wait, chosenSeconds ?? 0);
+                  return <>It can be minted in about {formatClock(ready)}, at {formatUtc(live.t + ready)}{falling ? ', when the falling level reaches this size' : ''}{falling && validChoice == null && chosenSeconds != null ? '. No other size gets this device a mint sooner' : ''}.</>;
+                })()}
+              </p>
+              {falling ? (
+                <p className="small muted">
+                  The level is {formatBits(live.required)} now and falls by 1 bit every 4 minutes while nobody mints, down to {formatBits(live.floor)}. You do not
+                  need to solve the level shown now: solve this lock, keep the page, and mint when its turn comes.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          <details>
+            <summary className="small" style={{ cursor: 'pointer' }}>Other sizes</summary>
+          <fieldset style={{ border: 0, padding: 0, margin: '12px 0 0' }}>
             <legend className="label" style={{ marginBottom: 8 }}>Level</legend>
             <div className="table-wrap">
               <table className="table">
@@ -320,13 +347,13 @@ function NewJobPanel({ miner }: { miner?: Address }) {
             </div>
           </fieldset>
           <p className="small muted">
-            {suggestion ? <>Suggested: {formatBits(suggestion.level)} ({suggestion.reason}). </> : null}
             A lock is accepted whenever the level is at or below its size, now or later; a larger lock than required is accepted too.
             {falling ? ' "Accepted" is when the falling level reaches that size if nobody mints first; every mint by someone else raises the level by 0.25 bit and moves it later.' : ''}
             {!live.started ? ' Minting has not opened yet: you can mine now and mint after the opening.' : ''} Times are estimates from
             this device's speed: rho has no fixed finish, so a lock can take several times the expected time.
             {!m.benchmark ? ' Measure this device for estimates.' : ''}
           </p>
+          </details>
           <div className="row">
             <button className="btn mobile-block" onClick={start} disabled={busy || !m.ready || level == null}>
               {busy ? 'Adding…' : `Mine a ${level}-bit lock`}
