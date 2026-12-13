@@ -1,3 +1,4 @@
+import { marketLink } from '../config/market';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useConnection, useReadContract } from 'wagmi';
@@ -27,6 +28,7 @@ export function Collection({ tab }: { tab: 'all' | 'mine' }) {
 
 function CollectionPage({ tab }: { tab: 'all' | 'mine' }) {
   const p = useProtocol();
+  const market = marketLink(useDeployment().chainId);
   return (
     <div className="wrap">
       <div className="page-head">
@@ -35,6 +37,7 @@ function CollectionPage({ tab }: { tab: 'all' | 'mine' }) {
         <p>
           {p.data ? <>{formatInt(p.data.totalMinted)} minted, {formatInt(p.data.totalBurned)} burned. </> : <span className="skeleton" style={{ minWidth: '22ch' }} />}
           Images are the contract's tokenURI. A new NFT stays sealed until the block after its mint exists; then anyone can reveal it.
+          {market ? <> Buy and sell on <a href={market.href} target="_blank" rel="noopener noreferrer">{market.name}</a>.</> : null}
         </p>
       </div>
       <div className="seg" role="tablist" aria-label="Which NFTs" style={{ marginBottom: 24 }}>

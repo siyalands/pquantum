@@ -1,3 +1,4 @@
+import { marketLink } from '../config/market';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Link } from '../router';
 import { allSites, useSite, useSetChain } from '../state/site';
@@ -82,6 +83,7 @@ function Footer() {
   const d = useSite();
   const setChain = useSetChain();
   const [rpcOpen, setRpcOpen] = useState(false);
+  const market = marketLink(d.chainId);
   return (
     <footer className="footer">
       <div className="wrap">
@@ -116,6 +118,7 @@ function Footer() {
           <div>
             <span className="label">Site</span>
             <ul>
+              {market ? <li><a href={market.href} target="_blank" rel="noopener noreferrer">Collection on {market.name}</a></li> : null}
               <li><button className="linklike" onClick={() => setRpcOpen(true)}>RPC status</button></li>
               {allSites.length > 1 ? (
                 <li>
