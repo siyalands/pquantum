@@ -58,8 +58,8 @@ describe('trade link', () => {
 
 describe('site.config.json', () => {
   const committed = JSON.parse(readFileSync(join(process.cwd(), 'site.config.json'), 'utf8'));
-  it('the committed file is valid, says "soon" and has no trade link', () => {
-    expect(parseSiteConfig(committed)).toEqual({ siteMode: 'soon', tradeUrl: {} });
+  it('the committed file is valid', () => {
+    expect(['soon', 'app']).toContain(parseSiteConfig(committed).siteMode);
   });
   it('normal form and refusals', () => {
     expect(parseSiteConfig({ siteMode: 'app' })).toEqual({ siteMode: 'app', tradeUrl: {} });

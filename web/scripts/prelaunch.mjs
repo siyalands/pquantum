@@ -88,7 +88,10 @@ check('published', 'dist/abi: Collection, Hook, Renderer, Token and no testnet A
 const low = allJs.toLowerCase();
 const missing = CONTRACTS.filter((k) => isAddr(A[k]) && !low.includes(A[k].toLowerCase()));
 check('bundle', 'the JavaScript contains the collection, hook, token and renderer addresses of the manifest', missing.length === 0, missing.length ? `missing: ${missing.join(', ')}` : CONTRACTS.map((k) => `${k} ${A[k]}`).join(', '));
-check('bundle', 'no other deployment is bundled (no chain id 11155111)', !/11155111/.test(allJs) && !texts.some((t) => t.file !== 'deployments/1.json' && /"chainId":\s*11155111/.test(t.text)));
+// The file name of a manifest the build dropped stays behind as a key with the value null (config/manifests.ts);
+// that is a name, not a deployment, so it is taken out before the search.
+const jsNoDropped = allJs.replace(/"[^"]*generated\/deployments\/\d+\.json":\s*null/g, '');
+check('bundle', 'no other deployment is bundled (no chain id 11155111)', !/11155111/.test(jsNoDropped) && !texts.some((t) => t.file !== 'deployments/1.json' && /"chainId":\s*11155111/.test(t.text)));
 
 // ------------------------------------------------------------------------------------------------ wording
 // "testnet" may appear only as an identifier the code reads from the network table and the manifest.

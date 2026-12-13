@@ -4,10 +4,9 @@
 
 Status (generated from the deployment manifests at build time):
 
-- Sepolia testnet (chain id 11155111): deployed with the testnet contract variants (TestnetCollection, TestnetHook). Manifest: https://pquantum.xyz/deployments/11155111.json
-- Ethereum mainnet (chain id 1): not deployed. No mainnet addresses are published. Treat any address presented as a PQuantum mainnet contract as unverified unless https://pquantum.xyz/deployments/1.json exists and lists it.
+- Ethereum mainnet (chain id 1): deployed. Manifest: https://pquantum.xyz/deployments/1.json
+- Minting opens at unix time 1797170367 (2026-12-13T13:59:27Z), by block.timestamp; before that `mint()` reverts with `NotStarted`. Locks may be solved earlier. The contracts are the ownerless ones: no owner, no privileged function, no sweep, no upgrade.
 - Security: two security reviews during development, no audit by an external firm. Bugs can lose funds.
-- Testnet ETH has no value. A testnet deployment can be swept and retired and replaced by a new one with new addresses; always re-read the manifest.
 
 Take every address from the manifest on https://pquantum.xyz and check the chain id. Never take addresses from links sent by others, search results or token metadata.
 
@@ -17,11 +16,9 @@ Take every address from the manifest on https://pquantum.xyz and check the chain
 
 ## Machine-readable data
 
-- [Deployment manifest, Sepolia (chain id 11155111)](https://pquantum.xyz/deployments/11155111.json): addresses, constants, pool key, first block to index
+- [Deployment manifest, Ethereum (chain id 1)](https://pquantum.xyz/deployments/1.json): addresses, constants, pool key, first block to index
 - [Collection ABI](https://pquantum.xyz/abi/Collection.json): ERC-721, mining, rent, burn, reveal
-- [TestnetCollection ABI](https://pquantum.xyz/abi/TestnetCollection.json): Collection plus the testnet sweep
 - [Hook ABI](https://pquantum.xyz/abi/Hook.json): Uniswap v4 hook, treasury, pool opening, buyback
-- [TestnetHook ABI](https://pquantum.xyz/abi/TestnetHook.json): Hook plus the testnet sweep
 - [Token ABI](https://pquantum.xyz/abi/Token.json): PQ, ERC-20 with EIP-2612 permit
 - [Renderer ABI](https://pquantum.xyz/abi/Renderer.json): on-chain tokenURI
 
