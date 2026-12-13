@@ -211,7 +211,9 @@ function NewJobPanel({ miner }: { miner?: Address }) {
     const rate = m.rateFor(live.required);
     if (falling) {
       // Not the required level (at the opening that is LAUNCH_BITS): the lock that is ready soonest.
-      const below = options.filter((b) => b <= live.required);
+      // Every whole level between the floor and the level now is a candidate, not only the rows of the table.
+      const below: number[] = [];
+      for (let b = live.floor; b <= live.required; b++) below.push(b);
       const known = m.rateFor(live.floor);
       const level = M.soonestLevel(below, waitFor, known ? (b) => (M.P90_FACTOR * M.expectedOps(b)) / (m.rateFor(b) ?? known) : null);
       if (level != null && level < live.required) {
@@ -229,6 +231,18 @@ function NewJobPanel({ miner }: { miner?: Address }) {
   }, [live, data, m, falling, options]);
 
   const level = choice ?? suggestion?.level ?? live?.required ?? null;
+  // The table shows the stepped options plus the suggested level, so the suggestion is always a row.
+  const rows = useMemo(() => {
+    const out = new Set(options);
+    if (suggestion) out.add(suggestion.level);
+    return [...out].sort((a, b) => a - b);
+  }, [options, suggestion]);
+  // While the level falls, a lock that takes longer to solve than the level takes to reach the floor is pointless:
+  // the smallest lock is accepted sooner than the big one is solved.
+  const floorWait = live && falling ? waitFor(live.floor) : null;
+  const chosenRate = level != null ? m.rateFor(level) : null;
+  const chosenSeconds = level != null && chosenRate ? M.expectedOps(level) / chosenRate : null;
+  const tooSlow = floorWait != null && chosenSeconds != null && level != null && level > live!.floor && chosenSeconds > floorWait;
 
   const start = async () => {
     if (!miner || level == null) return;
@@ -275,7 +289,7 @@ function NewJobPanel({ miner }: { miner?: Address }) {
                   <tr><th scope="col">Bits</th><th scope="col">Work</th><th scope="col">Expected</th><th scope="col">9 in 10 within</th><th scope="col">Accepted</th></tr>
                 </thead>
                 <tbody>
-                  {options.map((b) => {
+                  {rows.map((b) => {
                     const rate = m.rateFor(b);
                     const exp = rate ? M.expectedOps(b) / rate : null;
                     const accepted = M.levelAccepted(b, live.units);
@@ -287,7 +301,8 @@ function NewJobPanel({ miner }: { miner?: Address }) {
                             <input type="radio" name="level" value={b} aria-label={`${b} bits`} checked={b === level} onChange={() => setChoice(b)} />
                             <span>
                               {formatBits(b)}
-                              {b === live.required ? <span className="muted"> · required</span> : null}
+                              {b === live.required ? <span className="muted">{falling ? ' · level now, falling' : ' · required'}</span> : null}
+                              {suggestion && b === suggestion.level && b !== live.required ? <span className="muted"> · suggested</span> : null}
                               {b === live.nextFloor && b > live.required + 6 ? <span className="muted"> · next floor</span> : null}
                               {!accepted ? <span className="muted"> · not yet</span> : null}
                             </span>
@@ -318,6 +333,13 @@ function NewJobPanel({ miner }: { miner?: Address }) {
             </button>
             {!m.ready ? <span className="small muted">{m.initError ? `Miner failed to start: ${m.initError}` : 'Starting the miner…'}</span> : null}
           </div>
+          {tooSlow && chosenSeconds != null && floorWait != null ? (
+            <p className="status-line" role="status">
+              A {level}-bit lock is expected to take {formatDuration(chosenSeconds)} on this device, but the level reaches the floor of{' '}
+              {formatBits(live.floor)} in {formatClock(floorWait)}. A smaller lock gets you a mint sooner{suggestion && suggestion.level !== level ? <>: the suggested one is {formatBits(suggestion.level)}</> : null}.
+              A larger lock earns nothing extra; its size is only shown on the NFT.
+            </p>
+          ) : null}
           {err ? <p className="status-line" role="alert">{err}</p> : null}
         </div>
       )}
