@@ -15,6 +15,7 @@ import { explainError } from '../lib/errors';
 import { AddressLink, Cells, Empty, Notice, Stat, TxLink, TxStatus } from '../components/ui';
 import { ConnectButton } from '../components/wallet';
 import { MintCountdown } from '../components/MintCountdown';
+import { GettingStarted } from '../components/GettingStarted';
 
 // Development only: `import.meta.env.DEV` is the literal `false` in production builds, so the bundler removes the
 // "mine for address" field and its state entirely (checked by a test on the built files).
@@ -46,6 +47,7 @@ function MinePage() {
         </p>
       </div>
       <MintCountdown mining />
+      <GettingStarted miner={miner} />
       <LevelPanel />
       <div className="split" style={{ marginTop: 32 }}>
         <div className="stack-lg">
