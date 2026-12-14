@@ -18,6 +18,7 @@ import { multicall, val, type ViewCall } from '../web3/multicall';
 import { idbGetMany, idbSetMany } from '../lib/persist';
 import { epochOf } from '../lib/math';
 import type { Deployment } from '../config/deployments';
+import { tierOfSeed } from '../lib/tier';
 
 export interface TokenRecord {
   id: bigint;
@@ -251,6 +252,30 @@ export function useAllInside(total: bigint | undefined, enabled = true) {
       const { results } = await multicall(poolFor(d.chainId), ids.map((id) => ({ ...c, functionName: 'claimable', args: [id] })));
       const map = new Map<string, bigint>();
       ids.forEach((id, i) => map.set(id.toString(), val(results[i], 0n)));
+      return map;
+    },
+  });
+}
+
+/** Tier of every revealed NFT 1..total (id -> 0..5), from its seed. Sealed, fallback-seed and burned NFTs are left out. */
+export function useAllTiers(total: bigint | undefined, enabled = true) {
+  const d = useDeployment();
+  return useQuery({
+    queryKey: ['tiers', d.chainId, d.collection.address, (total ?? 0n).toString()] as const,
+    enabled: enabled && total !== undefined && total > 0n,
+    refetchInterval: 120_000,
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
+    queryFn: async () => {
+      const c = { address: d.collection.address, abi: d.collection.abi };
+      const ids: bigint[] = [];
+      for (let id = 1n; id <= total!; id++) ids.push(id);
+      const { results } = await multicall(poolFor(d.chainId), ids.flatMap((id) => [{ ...c, functionName: 'seedOf', args: [id] }, { ...c, functionName: 'ownerOf', args: [id] }]));
+      const map = new Map<string, number>();
+      ids.forEach((id, i) => {
+        const s = val<readonly [Hex, boolean, boolean] | undefined>(results[2 * i], undefined);
+        if (s && s[1] && !s[2] && results[2 * i + 1].ok) map.set(id.toString(), tierOfSeed(s[0]));
+      });
       return map;
     },
   });

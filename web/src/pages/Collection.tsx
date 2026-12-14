@@ -7,7 +7,7 @@ import { Link } from '../router';
 import { Web3 } from '../web3/Web3';
 import { useProtocol } from '../state/protocol';
 import { useDeployment } from '../state/deployment';
-import { recordQuery, useAllInside, useRecord, useTokenMoney, useTokenUri, warmRecords, recordQueryKey, type TokenMoney, type TokenRecord } from '../state/tokens';
+import { recordQuery, useAllInside, useAllTiers, useRecord, useTokenMoney, useTokenUri, warmRecords, recordQueryKey, type TokenMoney, type TokenRecord } from '../state/tokens';
 import { useOwnedIds, ownedKey } from '../state/owned';
 import { useTx } from '../state/tx';
 import { ArtImage, NoImage, useLocalImage } from '../components/TokenArt';
@@ -17,8 +17,9 @@ import { explainError } from '../lib/errors';
 import { parseTokenUri } from '../lib/metadata';
 import { findCreditApi, recipientProblem } from '../lib/creditApi';
 import { formatBits, formatEth, formatEthBadge, formatInt, formatPQ } from '../lib/format';
-import { filterIds, needsInside, NO_FILTER, sumInside, type GalleryFilter, type GallerySort } from '../lib/gallery';
+import { filterIds, needsInside, needsTiers, NO_FILTER, sumInside, type GalleryFilter, type GallerySort } from '../lib/gallery';
 import { epochOf } from '../lib/math';
+import { TIER_NAMES } from '../lib/tier';
 
 export function Collection({ tab }: { tab: 'all' | 'mine' }) {
   return (
@@ -185,10 +186,13 @@ function FilteredTokens({ total }: { total: bigint }) {
   const [f, setF] = useState<GalleryFilter>(NO_FILTER);
   const inside = useAllInside(total);
   const epochs = epochOf(total);
-  const waiting = needsInside(f) && !inside.data;
-  const ids = useMemo(() => (waiting ? [] : filterIds(total, f, epochOf, inside.data)), [total, f, inside.data, waiting]);
+  // The tiers are read only once somebody opens the tier list or picks a tier (one more batch of reads).
+  const [wantTiers, setWantTiers] = useState(false);
+  const tiers = useAllTiers(total, wantTiers || f.tier != null);
+  const waiting = (needsInside(f) && !inside.data) || (needsTiers(f) && !tiers.data);
+  const ids = useMemo(() => (waiting ? [] : filterIds(total, f, epochOf, inside.data, tiers.data)), [total, f, inside.data, tiers.data, waiting]);
   const sum = useMemo(() => sumInside(ids, inside.data), [ids, inside.data]);
-  const filtered = f.query.trim() !== '' || f.epoch != null || f.insideOnly || f.sort !== 'newest';
+  const filtered = f.query.trim() !== '' || f.epoch != null || f.tier != null || f.insideOnly || f.sort !== 'newest';
   return (
     <section aria-label="All NFTs">
       <form className="filters" role="search" aria-label="Find NFTs" onSubmit={(e) => e.preventDefault()}>
@@ -199,6 +203,13 @@ function FilteredTokens({ total }: { total: bigint }) {
         <select className="select" aria-label="Epoch" value={f.epoch ?? ''} onChange={(e) => setF({ ...f, epoch: e.target.value === '' ? null : Number(e.target.value) })}>
           <option value="">All epochs</option>
           {Array.from({ length: epochs + 1 }, (_, e) => <option key={e} value={e}>Epoch {e}</option>)}
+        </select>
+        <select
+          className="select" aria-label="Tier" value={f.tier ?? ''} onFocus={() => setWantTiers(true)} onPointerDown={() => setWantTiers(true)}
+          onChange={(e) => setF({ ...f, tier: e.target.value === '' ? null : Number(e.target.value) })}
+        >
+          <option value="">All tiers</option>
+          {TIER_NAMES.map((n, i) => <option key={n} value={i}>{n}</option>)}
         </select>
         <select className="select" aria-label="Order" value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value as GallerySort })}>
           <option value="newest">Newest first</option>
@@ -212,7 +223,7 @@ function FilteredTokens({ total }: { total: bigint }) {
         {filtered ? <button type="button" className="btn ghost small" onClick={() => setF(NO_FILTER)}>Clear</button> : null}
       </form>
       <p className="small muted" style={{ marginBottom: 16 }} role="status">
-        {waiting ? 'Reading the amounts…' : (
+        {waiting ? (tiers.error && needsTiers(f) ? 'The tiers could not be read. Try again in a moment.' : 'Reading…') : (
           <>
             {formatInt(ids.length)} NFT{ids.length === 1 ? '' : 's'}
             {inside.data ? <> · <span className="rent">{formatEthBadge(sum)}</span> unclaimed rent inside {ids.length === 1 ? 'it' : 'them'}</> : inside.error ? ' · the amounts could not be read' : ' · reading the amounts…'}

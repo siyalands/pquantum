@@ -8,12 +8,14 @@ export interface GalleryFilter {
   query: string;
   /** Only NFTs of this epoch; null = every epoch. */
   epoch: number | null;
+  /** Only NFTs of this tier (0..5); null = every tier. Sealed and burned NFTs have no tier. */
+  tier: number | null;
   /** Only NFTs with unclaimed rent inside. */
   insideOnly: boolean;
   sort: GallerySort;
 }
 
-export const NO_FILTER: GalleryFilter = { query: '', epoch: null, insideOnly: false, sort: 'newest' };
+export const NO_FILTER: GalleryFilter = { query: '', epoch: null, tier: null, insideOnly: false, sort: 'newest' };
 
 /** The NFT number typed into the search box ("12", "#12", " 12 "), or null when it is not a number. */
 export function parseIdQuery(query: string): bigint | null {
@@ -25,12 +27,14 @@ export function parseIdQuery(query: string): bigint | null {
 
 /** Whether the filter needs the per-NFT amounts before it can be applied. */
 export const needsInside = (f: GalleryFilter) => f.insideOnly || f.sort === 'inside';
+/** Whether the filter needs the per-NFT tiers before it can be applied. */
+export const needsTiers = (f: GalleryFilter) => f.tier != null;
 
 /**
  * The ids to show, in order. `inside` maps id -> unclaimed rent in wei (missing = 0); it is only read when the
  * filter needs it. A search for a number that does not exist gives an empty list.
  */
-export function filterIds(total: bigint, f: GalleryFilter, epochOf: (id: bigint) => number, inside?: ReadonlyMap<string, bigint>): bigint[] {
+export function filterIds(total: bigint, f: GalleryFilter, epochOf: (id: bigint) => number, inside?: ReadonlyMap<string, bigint>, tiers?: ReadonlyMap<string, number>): bigint[] {
   const amount = (id: bigint) => inside?.get(id.toString()) ?? 0n;
   let ids: bigint[] = [];
   if (f.query.trim() !== '') {
@@ -40,6 +44,7 @@ export function filterIds(total: bigint, f: GalleryFilter, epochOf: (id: bigint)
     for (let id = total; id >= 1n; id--) ids.push(id);
   }
   if (f.epoch != null) ids = ids.filter((id) => epochOf(id) === f.epoch);
+  if (f.tier != null) ids = ids.filter((id) => tiers?.get(id.toString()) === f.tier);
   if (f.insideOnly) ids = ids.filter((id) => amount(id) > 0n);
   if (f.sort === 'oldest') ids.reverse();
   else if (f.sort === 'inside') {

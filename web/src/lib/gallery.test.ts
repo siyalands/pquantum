@@ -35,6 +35,12 @@ describe('filterIds', () => {
     expect(filterIds(3n, { ...NO_FILTER, sort: 'inside' }, epochOf, inside)).toEqual([3n, 1n, 2n]);
     expect(filterIds(3n, { ...NO_FILTER, sort: 'oldest' }, epochOf)).toEqual([1n, 2n, 3n]);
   });
+  it('filters by tier; an NFT without a tier never matches', () => {
+    const tiers = new Map<string, number>([['1', 0], ['2', 5], ['4', 5]]);
+    expect(filterIds(5n, { ...NO_FILTER, tier: 5 }, epochOf, undefined, tiers)).toEqual([4n, 2n]);
+    expect(filterIds(5n, { ...NO_FILTER, tier: 3 }, epochOf, undefined, tiers)).toEqual([]);
+    expect(filterIds(5n, { ...NO_FILTER, tier: 0 }, epochOf)).toEqual([]);
+  });
   it('knows when it needs the amounts, and sums them', () => {
     expect(needsInside(NO_FILTER)).toBe(false);
     expect(needsInside({ ...NO_FILTER, sort: 'inside' })).toBe(true);
