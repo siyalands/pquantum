@@ -25,6 +25,16 @@ export function formatUnitsExact(value: bigint, decimals = 18): string {
 /** ETH amount, every decimal kept: "0.000069 ETH". */
 export const formatEth = (wei: bigint, unit = true) => formatUnitsExact(wei, 18) + (unit ? ' ETH' : '');
 
+/** ETH for a small badge: at most 5 decimals, cut not rounded, "<0.00001" for dust, trailing zeros dropped. */
+export function formatEthBadge(wei: bigint, unit = true): string {
+  const u = unit ? ' ETH' : '';
+  if (wei <= 0n) return '0' + u;
+  const step = 10n ** 13n; // 0.00001 ETH
+  if (wei < step) return '<0.00001' + u;
+  const cut = (wei / step) * step;
+  return formatUnitsExact(cut, 18) + u;
+}
+
 /**
  * TOKEN amount. Burn rewards and pool sizes can have 18 significant decimals that nobody can read, so this
  * shows up to `maxDecimals` and marks a cut with an ellipsis ("966.666666…"). Never rounds up.

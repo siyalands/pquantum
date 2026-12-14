@@ -167,7 +167,7 @@ function NftPage({ idParam }: { idParam: string }) {
                   ) : (
                     <>
                       <dl className="kv" style={{ marginTop: 12 }}>
-                        <dt>Claimable rent</dt><dd>{formatEth(mo.claimable)}</dd>
+                        <dt>Claimable rent</dt><dd className={mo.claimable > 0n ? 'rent' : undefined}>{formatEth(mo.claimable)}</dd>
                         <dt>Burn mints</dt><dd>{formatPQ(mo.burnReward)}</dd>
                         <dt>Burn allowed</dt>
                         <dd>

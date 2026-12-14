@@ -234,3 +234,24 @@ export function useTokenMoney(ids: bigint[]) {
   });
   return { map: q.data ?? new Map<string, TokenMoney>(), refetch: q.refetch, isLoading: q.isLoading, error: q.error, key: moneyKey(d, ids) };
 }
+
+/** Unclaimed rent inside every NFT 1..total (id -> wei), in batched reads. Burned and not yet earning NFTs read 0. */
+export function useAllInside(total: bigint | undefined, enabled = true) {
+  const d = useDeployment();
+  return useQuery({
+    queryKey: ['inside', d.chainId, d.collection.address, (total ?? 0n).toString()] as const,
+    enabled: enabled && total !== undefined && total > 0n,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+    queryFn: async () => {
+      const c = { address: d.collection.address, abi: d.collection.abi };
+      const ids: bigint[] = [];
+      for (let id = 1n; id <= total!; id++) ids.push(id);
+      const { results } = await multicall(poolFor(d.chainId), ids.map((id) => ({ ...c, functionName: 'claimable', args: [id] })));
+      const map = new Map<string, bigint>();
+      ids.forEach((id, i) => map.set(id.toString(), val(results[i], 0n)));
+      return map;
+    },
+  });
+}

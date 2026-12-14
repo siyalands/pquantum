@@ -7,7 +7,7 @@ import { Link } from '../router';
 import { Web3 } from '../web3/Web3';
 import { useProtocol } from '../state/protocol';
 import { useDeployment } from '../state/deployment';
-import { recordQuery, useRecord, useTokenMoney, useTokenUri, warmRecords, recordQueryKey, type TokenMoney, type TokenRecord } from '../state/tokens';
+import { recordQuery, useAllInside, useRecord, useTokenMoney, useTokenUri, warmRecords, recordQueryKey, type TokenMoney, type TokenRecord } from '../state/tokens';
 import { useOwnedIds, ownedKey } from '../state/owned';
 import { useTx } from '../state/tx';
 import { ArtImage, NoImage, useLocalImage } from '../components/TokenArt';
@@ -16,7 +16,9 @@ import { ConnectButton } from '../components/wallet';
 import { explainError } from '../lib/errors';
 import { parseTokenUri } from '../lib/metadata';
 import { findCreditApi, recipientProblem } from '../lib/creditApi';
-import { formatBits, formatEth, formatInt, formatPQ } from '../lib/format';
+import { formatBits, formatEth, formatEthBadge, formatInt, formatPQ } from '../lib/format';
+import { filterIds, needsInside, NO_FILTER, sumInside, type GalleryFilter, type GallerySort } from '../lib/gallery';
+import { epochOf } from '../lib/math';
 
 export function Collection({ tab }: { tab: 'all' | 'mine' }) {
   return (
@@ -106,7 +108,7 @@ function useGridLayout(count: number) {
   return { ref, cols, cardW, rowH, rows, range };
 }
 
-function Gallery({ count, idAt, label }: { count: number; idAt: (i: number) => bigint; label: string }) {
+function Gallery({ count, idAt, label, inside }: { count: number; idAt: (i: number) => bigint; label: string; inside?: ReadonlyMap<string, bigint> }) {
   const d = useDeployment();
   const qc = useQueryClient();
   const g = useGridLayout(count);
@@ -128,7 +130,7 @@ function Gallery({ count, idAt, label }: { count: number; idAt: (i: number) => b
     <div ref={g.ref} className="vgrid" role="list" aria-label={label} style={{ height: Math.max(0, g.rows * g.rowH - GAP) }}>
       {items.map((x) => (
         <div key={x.id.toString()} role="listitem" className="vcell" style={{ width: g.cardW, transform: `translate(${x.x}px, ${x.y}px)` }}>
-          <Card id={x.id} />
+          <Card id={x.id} inside={inside?.get(x.id.toString())} />
         </div>
       ))}
     </div>
@@ -145,7 +147,7 @@ function useDwell(ms: number) {
   return on;
 }
 
-const Card = memo(function Card({ id }: { id: bigint }) {
+const Card = memo(function Card({ id, inside }: { id: bigint; inside?: bigint }) {
   const qc = useQueryClient();
   const d = useDeployment();
   const cached = qc.getQueryData<TokenRecord>(recordQueryKey(d, id));
@@ -159,7 +161,8 @@ const Card = memo(function Card({ id }: { id: bigint }) {
   const src = chainImage ?? local;
   const status = !t ? '' : t.burned ? 'burned' : t.revealed ? formatBits(t.level) : `${formatBits(t.level)} · sealed`;
   return (
-    <Link to={`/nft/${id}`} className="card plain" aria-label={`NFT ${id}${t ? `, ${status}` : ''}`}>
+    <Link to={`/nft/${id}`} className="card plain" aria-label={`NFT ${id}${t ? `, ${status}` : ''}${inside ? `, ${formatEthBadge(inside)} inside` : ''}`}>
+      {inside && !t?.burned ? <span className="inside" title="Unclaimed rent inside this NFT; it goes to whoever owns it">{formatEthBadge(inside)}</span> : null}
       <div className="art">{t?.burned ? <NoImage t={t} /> : src ? <ArtImage src={src} alt="" /> : <span className="skeleton" style={{ width: '40%', height: 12 }} />}</div>
       <div className="meta">
         <span>#{formatInt(id)}</span>
@@ -175,9 +178,55 @@ function AllTokens() {
   if (p.error && !p.data) return <Notice kind="error" title="Cannot read the collection." action={<button className="btn small" onClick={() => p.refetch()}>Retry</button>}>{explainError(p.error)}</Notice>;
   if (total === 0n) return <Empty title="Nothing minted yet" action={<Link to="/mine" className="btn plain">Mine the first lock</Link>}>The first NFT appears here after its mint.</Empty>;
   if (total === undefined) return <GallerySkeleton />;
+  return <FilteredTokens total={total} />;
+}
+
+function FilteredTokens({ total }: { total: bigint }) {
+  const [f, setF] = useState<GalleryFilter>(NO_FILTER);
+  const inside = useAllInside(total);
+  const epochs = epochOf(total);
+  const waiting = needsInside(f) && !inside.data;
+  const ids = useMemo(() => (waiting ? [] : filterIds(total, f, epochOf, inside.data)), [total, f, inside.data, waiting]);
+  const sum = useMemo(() => sumInside(ids, inside.data), [ids, inside.data]);
+  const filtered = f.query.trim() !== '' || f.epoch != null || f.insideOnly || f.sort !== 'newest';
   return (
-    <section aria-label="All NFTs, newest first">
-      <Gallery count={Number(total)} idAt={(i) => total - BigInt(i)} label="All NFTs, newest first" />
+    <section aria-label="All NFTs">
+      <form className="filters" role="search" aria-label="Find NFTs" onSubmit={(e) => e.preventDefault()}>
+        <input
+          className="input" type="search" inputMode="numeric" placeholder="NFT number" aria-label="NFT number" value={f.query}
+          onChange={(e) => setF({ ...f, query: e.target.value })}
+        />
+        <select className="select" aria-label="Epoch" value={f.epoch ?? ''} onChange={(e) => setF({ ...f, epoch: e.target.value === '' ? null : Number(e.target.value) })}>
+          <option value="">All epochs</option>
+          {Array.from({ length: epochs + 1 }, (_, e) => <option key={e} value={e}>Epoch {e}</option>)}
+        </select>
+        <select className="select" aria-label="Order" value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value as GallerySort })}>
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="inside">Most ETH inside</option>
+        </select>
+        <label className="check" style={{ alignItems: 'center' }}>
+          <input type="checkbox" checked={f.insideOnly} onChange={(e) => setF({ ...f, insideOnly: e.target.checked })} />
+          <span>With ETH inside</span>
+        </label>
+        {filtered ? <button type="button" className="btn ghost small" onClick={() => setF(NO_FILTER)}>Clear</button> : null}
+      </form>
+      <p className="small muted" style={{ marginBottom: 16 }} role="status">
+        {waiting ? 'Reading the amounts…' : (
+          <>
+            {formatInt(ids.length)} NFT{ids.length === 1 ? '' : 's'}
+            {inside.data ? <> · <span className="rent">{formatEthBadge(sum)}</span> unclaimed rent inside {ids.length === 1 ? 'it' : 'them'}</> : inside.error ? ' · the amounts could not be read' : ' · reading the amounts…'}
+            . The amount in orange on an NFT is rent it has earned and nobody has claimed; it goes to whoever owns the NFT.
+          </>
+        )}
+      </p>
+      {waiting ? <GallerySkeleton /> : ids.length === 0 ? (
+        <Empty title="No NFT matches" action={<button className="btn" onClick={() => setF(NO_FILTER)}>Clear the filters</button>}>
+          {f.query.trim() !== '' ? `There is no NFT with that number in this selection; the newest is #${formatInt(total)}.` : 'Nothing fits these filters right now.'}
+        </Empty>
+      ) : (
+        <Gallery count={ids.length} idAt={(i) => ids[i]} label="NFTs" inside={inside.data} />
+      )}
     </section>
   );
 }
@@ -229,7 +278,7 @@ function MyTokens() {
       <div className="panel">
         <div className="panel-head">
           <span className="label">{formatInt(all.length)} NFT{all.length === 1 ? '' : 's'}{owned.isFetching ? ' · updating' : ''}</span>
-          <span className="small muted">Rent claimable on this page: {formatEth(totalClaim)}</span>
+          <span className="small muted">Rent claimable on this page: <span className={totalClaim > 0n ? 'rent' : undefined}>{formatEth(totalClaim)}</span></span>
         </div>
         <div className="toolbar">
           <button
@@ -300,7 +349,7 @@ function OwnedRow({ id, mo }: { id: bigint; mo?: TokenMoney }) {
       <td data-label="NFT">#{formatInt(id)} {t && !t.revealed ? <span className="muted">· sealed</span> : null}</td>
       <td data-label="Level">{t ? formatBits(t.level) : '…'}</td>
       <td data-label="Epoch">{t ? t.epoch : '…'}</td>
-      <td data-label="Rent">{mo ? formatEth(mo.claimable) : '…'}</td>
+      <td data-label="Rent">{mo ? <span className={mo.claimable > 0n ? 'rent' : undefined}>{formatEth(mo.claimable)}</span> : '…'}</td>
       <td data-label="Burn gives">{mo ? formatPQ(mo.burnReward) : '…'}</td>
       <td className="actions"><Link to={`/nft/${id}`} className="btn ghost small plain">Open</Link></td>
     </tr>

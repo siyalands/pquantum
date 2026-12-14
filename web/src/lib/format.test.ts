@@ -52,3 +52,13 @@ describe('format', () => {
     expect(F.toWei('1')).toBe(10n ** 18n);
   });
 });
+
+describe('formatEthBadge', () => {
+  it('cuts to 5 decimals without rounding up and names dust', () => {
+    expect(F.formatEthBadge(0n)).toBe('0 ETH');
+    expect(F.formatEthBadge(5n)).toBe('<0.00001 ETH');
+    expect(F.formatEthBadge(639_999_999_999_999n)).toBe('0.00063 ETH');
+    expect(F.formatEthBadge(1_500_000_000_000_000_000n)).toBe('1.5 ETH');
+    expect(F.formatEthBadge(10_000_000_000_000n, false)).toBe('0.00001');
+  });
+});
