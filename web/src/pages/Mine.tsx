@@ -198,6 +198,11 @@ function NewJobPanel({ miner }: { miner?: Address }) {
   // While the level is above the floor it is falling (1 bit per 4 minutes without a mint; it starts at LAUNCH_BITS at
   // the opening). Smaller locks, down to the floor, are then worth mining: they are minted when the level reaches them.
   const falling = !!live && live.required > live.floor;
+  // A recent mint means the level is being pushed up (0.25 bit per mint) rather than falling: a lock below the level
+  // now could wait for a long time. Then the suggestion is the level now plus headroom, not a smaller lock.
+  const active = !!live && live.started && M.mintingBusy(live.state, live.t);
+  const sinceMint = live ? Math.max(0, live.t - live.state.lastMintTime) : 0;
+  const headroom = live ? Math.min(live.required + M.BUSY_HEADROOM_BITS, M.MAX_BITS) : null;
   const required = live?.required, floor = live?.floor, nextFloor = live?.nextFloor;
   const options = useMemo(() => {
     if (required == null || floor == null || nextFloor == null) return [];
@@ -211,6 +216,9 @@ function NewJobPanel({ miner }: { miner?: Address }) {
   const suggestion = useMemo(() => {
     if (!live || !data) return null;
     const rate = m.rateFor(live.required);
+    if (active && headroom != null) {
+      return { level: headroom, reason: 'minting is busy and the level is not falling; one bit above the level now leaves room for mints that arrive while this lock is solved' };
+    }
     if (falling) {
       // Not the required level (at the opening that is LAUNCH_BITS): the lock that is ready soonest.
       // Every whole level between the floor and the level now is a candidate, not only the rows of the table.
@@ -230,24 +238,27 @@ function NewJobPanel({ miner }: { miner?: Address }) {
       epochEndsInSeconds: Number(live.epoch.left) * 60,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, data, m, falling, options]);
+  }, [live, data, m, falling, options, active, headroom]);
 
   // A choice made earlier that the falling level has since passed is dropped, back to the suggestion.
-  const validChoice = choice != null && !(falling && required != null && choice > required) ? choice : null;
+  const ceiling = active ? headroom : required;
+  const validChoice = choice != null && !(falling && ceiling != null && choice > ceiling) ? choice : null;
   const level = validChoice ?? suggestion?.level ?? live?.required ?? null;
   // The table shows the stepped options plus the suggested level, so the suggestion is always a row.
   const rows = useMemo(() => {
     const out = new Set(options);
     if (suggestion) out.add(suggestion.level);
     // While the level falls, sizes above it are pointless (harder, and no sooner): they are not offered.
-    return [...out].filter((b) => !falling || required == null || b <= required).sort((a, b) => a - b);
-  }, [options, suggestion, falling, required]);
+    if (required != null) out.add(required);
+    return [...out].filter((b) => !falling || ceiling == null || b <= ceiling).sort((a, b) => a - b);
+  }, [options, suggestion, falling, required, ceiling]);
   // While the level falls, a lock that takes longer to solve than the level takes to reach the floor is pointless:
   // the smallest lock is accepted sooner than the big one is solved.
   const floorWait = live && falling ? waitFor(live.floor) : null;
   const chosenRate = level != null ? m.rateFor(level) : null;
   const chosenSeconds = level != null && chosenRate ? M.expectedOps(level) / chosenRate : null;
-  const tooSlow = floorWait != null && chosenSeconds != null && level != null && level > live!.floor && chosenSeconds > floorWait;
+  const tooSlow = !active && floorWait != null && chosenSeconds != null && level != null && level > live!.floor && chosenSeconds > floorWait;
+  const belowNow = active && level != null && required != null && level < required;
 
   const start = async () => {
     if (!miner || level == null) return;
@@ -286,6 +297,19 @@ function NewJobPanel({ miner }: { miner?: Address }) {
         <p className="small muted">Reading the required level…</p>
       ) : (
         <div className="stack">
+          <div>
+            <span className="label">Level now</span>
+            <p style={{ fontSize: 'var(--t-h3)', margin: '8px 0 4px' }}><b>{formatBits(live.required)}</b></p>
+            <p className="small muted">
+              {!live.started
+                ? 'Minting has not opened yet.'
+                : active
+                  ? `Minting is busy: the last mint was ${formatClock(sinceMint)} ago. Every mint raises the level by 0.25 bit, so it is not falling now.`
+                  : falling
+                    ? `Quiet: no mint for ${formatClock(sinceMint)}. The level falls by 1 bit every 4 minutes while nobody mints, down to ${formatBits(live.floor)}.`
+                    : 'The level is at its floor for this epoch. Every mint raises it by 0.25 bit.'}
+            </p>
+          </div>
           {level != null ? (
             <div>
               <span className="label">{validChoice == null ? 'Recommended lock' : 'Chosen lock'}</span>
@@ -295,15 +319,22 @@ function NewJobPanel({ miner }: { miner?: Address }) {
                 {(() => {
                   const wait = waitFor(level);
                   if (!Number.isFinite(wait)) return <>Not accepted in this epoch.</>;
-                  if (wait <= 0) return <>It can be minted as soon as it is solved.</>;
+                  if (wait <= 0) return active ? <>It can be minted as soon as it is solved, unless mints push the level above {formatBits(level)} before then.</> : <>It can be minted as soon as it is solved.</>;
+                  if (active) return <>It is below the level now: it can be minted only after minting slows down and the level falls to this size, in {formatClock(wait)} at the earliest.</>;
                   const ready = Math.max(wait, chosenSeconds ?? 0);
                   return <>It can be minted in about {formatClock(ready)}, at {formatUtc(live.t + ready)}{falling ? ', when the falling level reaches this size' : ''}{falling && validChoice == null && chosenSeconds != null ? '. No other size gets this device a mint sooner' : ''}.</>;
                 })()}
               </p>
-              {falling ? (
+              {active && validChoice == null && level > live.required ? (
                 <p className="small muted">
-                  The level is {formatBits(live.required)} now and falls by 1 bit every 4 minutes while nobody mints, down to {formatBits(live.floor)}. You do not
-                  need to solve the level shown now: solve this lock, keep the page, and mint when its turn comes.
+                  One bit above the level now, as room for the mints that arrive while this device solves it. If the level still passes it, the solved lock
+                  is kept on this device and can be minted when the level comes back down. In no hurry? A smaller lock under Other sizes is solved much
+                  faster and can be minted once minting goes quiet and the level falls to it.
+                </p>
+              ) : !active && falling && level < live.required ? (
+                <p className="small muted">
+                  You do not need to solve the level shown now: solve this smaller lock, keep the page, and mint when the falling level reaches it. If
+                  others start minting, the level stops falling and the wait gets longer.
                 </p>
               ) : null}
             </div>
@@ -330,7 +361,7 @@ function NewJobPanel({ miner }: { miner?: Address }) {
                             <input type="radio" name="level" value={b} aria-label={`${b} bits`} checked={b === level} onChange={() => setChoice(b)} />
                             <span>
                               {formatBits(b)}
-                              {b === live.required ? <span className="muted">{falling ? ' · level now, falling' : ' · required'}</span> : null}
+                              {b === live.required ? <span className="muted">{active ? ' · level now' : falling ? ' · level now, falling' : ' · required'}</span> : null}
                               {suggestion && b === suggestion.level && b !== live.required ? <span className="muted"> · suggested</span> : null}
                               {b === live.nextFloor && b > live.required + 6 ? <span className="muted"> · next floor</span> : null}
                               {!accepted ? <span className="muted"> · not yet</span> : null}
@@ -362,6 +393,12 @@ function NewJobPanel({ miner }: { miner?: Address }) {
             </button>
             {!m.ready ? <span className="small muted">{m.initError ? `Miner failed to start: ${m.initError}` : 'Starting the miner…'}</span> : null}
           </div>
+          {belowNow ? (
+            <p className="status-line" role="status">
+              A {level}-bit lock is below the level now ({formatBits(live.required)}) and minting is busy. It will show "waiting for level" after it is
+              solved, until the level falls to {formatBits(level!)}. To mint without waiting, choose {formatBits(live.required)} or more.
+            </p>
+          ) : null}
           {tooSlow && chosenSeconds != null && floorWait != null ? (
             <p className="status-line" role="status">
               A {level}-bit lock is expected to take {formatDuration(chosenSeconds)} on this device, but the level reaches the floor of{' '}
@@ -579,7 +616,7 @@ function SolutionRow({ s, units, serialUsed }: { s: Solution; units?: number; se
       <p className="small muted">
         Solved in {formatDuration(s.elapsedMs / 1000)} with {formatWorkLog2(s.ops)} curve operations. k = <span className="mono">{shortHex(s.k)}</span>
         {status === 'wait' && waitUntil != null ? (
-          Number.isFinite(waitUntil) ? <> · accepted in about {formatClock(waitUntil - (live?.t ?? now))} if nobody mints first.</> : <> · below what this epoch accepts; it will not become valid unless the rules allow lower levels.</>
+          Number.isFinite(waitUntil) ? <> · the level is {live ? formatBits(live.required) : 'higher'} now, above this lock. It is accepted in about {formatClock(waitUntil - (live?.t ?? now))} if nobody mints first; every mint by someone else raises the level by 0.25 bit and moves that later. The solution is saved on this device.</> : <> · below what this epoch accepts; it will not become valid unless the rules allow lower levels.</>
         ) : null}
       </p>
       {s.txHash ? <p className="small" style={{ marginTop: 8 }}>Mint transaction: <TxLink hash={s.txHash} /></p> : null}

@@ -138,6 +138,13 @@ export function soonestLevel(levels: number[], waitSeconds: (bits: number) => nu
   return best;
 }
 
+/** A mint within this many seconds counts as "minting is busy": the level is being pushed up, not falling. */
+export const BUSY_WINDOW = 300;
+/** Bits above the level now that are suggested while minting is busy, as headroom for mints that arrive while solving. */
+export const BUSY_HEADROOM_BITS = 1;
+/** Whether somebody minted in the last BUSY_WINDOW seconds. A lock below the level now may then wait for a long time. */
+export const mintingBusy = (s: ControllerState, now: number) => s.lastMintTime > 0 && now >= s.lastMintTime && now - s.lastMintTime < BUSY_WINDOW;
+
 /** Seconds until the controller next lowers requiredBits by one, if nobody mints (Infinity at the floor). */
 export function nextDropIn(s: ControllerState, e: number, now: number): number {
   const req = requiredBits(s, e, now);

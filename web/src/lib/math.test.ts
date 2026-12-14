@@ -227,3 +227,16 @@ describe('before and around MINT_START', () => {
   });
 });
 
+
+describe('mintingBusy', () => {
+  const s = { storedLevel: 18000, lastMintTime: 1_000_000, startBits: 54 };
+  it('is true right after a mint and false once the window has passed', () => {
+    expect(M.mintingBusy(s, 1_000_000)).toBe(true);
+    expect(M.mintingBusy(s, 1_000_000 + M.BUSY_WINDOW - 1)).toBe(true);
+    expect(M.mintingBusy(s, 1_000_000 + M.BUSY_WINDOW)).toBe(false);
+  });
+  it('is false before any mint and for a clock behind the last mint', () => {
+    expect(M.mintingBusy({ ...s, lastMintTime: 0 }, 1_000_000)).toBe(false);
+    expect(M.mintingBusy(s, 999_999)).toBe(false);
+  });
+});
